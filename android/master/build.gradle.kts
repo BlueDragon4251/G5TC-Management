@@ -9,8 +9,8 @@ android {
         applicationId = "org.g5tc.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
     sourceSets.getByName("main").java.srcDir("../common/src/main/java")
     compileOptions {
@@ -18,4 +18,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+// Offline QR scanning; no Google Play Services or cloud resolver.
+dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
 }

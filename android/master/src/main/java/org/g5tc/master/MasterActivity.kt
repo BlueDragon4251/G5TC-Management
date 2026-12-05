@@ -2,6 +2,7 @@ package org.g5tc.master
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.widget.*
@@ -18,16 +19,19 @@ class MasterActivity : Activity(){
     private val worker=Executors.newSingleThreadExecutor()
     private var site:Site?=null
     private var busy=false
+    private var pairingSite:String?=null
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         vault=Vault(this);root=Ui.root(this)
+        pairingSite=savedInstanceState?.getString("pairingSite")
         Ui.add(root,Ui.label(this,"G5TC Master",30f,bold=true),0)
         Ui.add(root,Ui.label(this,"Lokale Administration · erste Version",15f,Ui.muted))
         Sites.all.forEach { s ->
             val card=Ui.card(this)
             Ui.add(card,Ui.label(this,"Haus "+s.id,20f,bold=true),0)
             Ui.add(card,Ui.label(this,s.gateway,14f,Ui.muted))
-            Ui.add(card,Ui.button(this,"Zertifikat koppeln"){Ui.fingerprint(this,s,vault){load()}})
+            Ui.add(card,Ui.button(this,"Per QR-Code koppeln"){pairingSite=s.id;PairingUi.scan(this)})
+            Ui.add(card,Ui.button(this,"Zertifikat manuell koppeln"){Ui.fingerprint(this,s,vault){load()}})
             Ui.add(card,Ui.button(this,"Admin-Schlüssel hinterlegen"){adminKey(s)})
             Ui.add(root,card)
         }
@@ -36,6 +40,18 @@ class MasterActivity : Activity(){
         Ui.add(root,Ui.button(this,"Lokalen Router aktualisieren"){load()})
         rows=Ui.column(this);Ui.add(root,rows)
         Ui.add(root,Ui.label(this,"Verwaltet ausschließlich Home-Protect-Registrierungen. Fernadministration beider Standorte, Site-to-Site und WOL folgen separat.",13f,Ui.muted),24)
+    }
+    override fun onSaveInstanceState(outState:Bundle){
+        outState.putString("pairingSite",pairingSite);super.onSaveInstanceState(outState)
+    }
+    @Deprecated("Native Activity scanner callback")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE)return
+        val target=Sites.all.firstOrNull{it.id==pairingSite}
+        pairingSite=null
+        val raw=PairingUi.result(requestCode,resultCode,data)?:return
+        if(target!=null)PairingUi.accept(this,target,vault,raw){load()}
     }
     override fun onResume(){super.onResume();load()}
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
@@ -68,6 +84,14 @@ class MasterActivity : Activity(){
                 val data=result
                 if(data==null){status.text=error;return@runOnUiThread}
                 status.text="Haus "+localSite?.id+" · DNS "+if(data.optBoolean("Healthy"))"bereit" else "Ersatzbetrieb"
+                // Only after a successful authenticated and pinned TLS request.
+                if(localSite!=null){
+                    val verifiedSite=localSite
+                    val verifiedPin=vault.fingerprint(verifiedSite)
+                    if(verifiedPin!=null)Ui.add(rows,Ui.button(this,"Kopplungs-QR für dieses Haus anzeigen"){
+                        PairingUi.show(this,verifiedSite,verifiedPin)
+                    })
+                }
                 val list=data.optJSONArray("Devices")
                 if(list==null||list.length()==0)Ui.add(rows,Ui.label(this,"Keine Companion-Geräte registriert.",15f,Ui.muted))
                 else for(i in 0 until list.length()){

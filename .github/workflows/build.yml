@@ -47,27 +47,22 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-      - name: Build both APKs
+      - name: Test QR parsing and compile non-debug APKs
         working-directory: android
-        run: gradle --no-daemon :companion:assembleDebug :master:assembleDebug
-      - name: Prepare artifacts
+        run: gradle --no-daemon :companion:testReleaseUnitTest :master:testReleaseUnitTest :companion:assembleRelease :master:assembleRelease
+      - name: Verify release signing with temporary test key (not published)
+        shell: bash
         run: |
-          mkdir -p dist
-          cp android/companion/build/outputs/apk/debug/companion-debug.apk dist/HomeProtect-debug.apk
-          cp android/master/build/outputs/apk/debug/master-debug.apk dist/G5TC-Master-debug.apk
-          (cd dist && sha256sum *.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HomeProtect-Android
-          path: dist/HomeProtect-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: G5TC-Master-Android
-          path: dist/G5TC-Master-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: APK-SHA256SUMS
-          path: dist/SHA256SUMS
-          if-no-files-found: error
+          set -euo pipefail
+          mkdir -p dist/unsigned
+          cp android/companion/build/outputs/apk/release/companion-release-unsigned.apk dist/unsigned/HomeProtect-unsigned.apk
+          cp android/master/build/outputs/apk/release/master-release-unsigned.apk dist/unsigned/G5TC-Master-unsigned.apk
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work" dist/release' EXIT
+          export G5TC_SIGNING_PASSWORD="$(openssl rand -hex 24)"
+          keytool -genkeypair -storetype PKCS12 -keystore "$work/test.p12" -alias g5tc-release -keyalg RSA -keysize 2048 -validity 2 -dname "CN=CI test only" -storepass:env G5TC_SIGNING_PASSWORD -keypass:env G5TC_SIGNING_PASSWORD
+          keytool -exportcert -keystore "$work/test.p12" -alias g5tc-release -storepass:env G5TC_SIGNING_PASSWORD -file "$work/cert.der"
+          export G5TC_SIGNING_CERT_SHA256="$(sha256sum "$work/cert.der" | cut -d' ' -f1)"
+          export G5TC_SIGNING_KEY_B64="$(base64 -w0 "$work/test.p12")"
+          bash scripts/sign-apks.sh
+          echo "Temporary CI signature verified; no test-signed APK is uploaded."

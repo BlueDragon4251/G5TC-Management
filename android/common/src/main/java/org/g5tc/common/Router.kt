@@ -49,7 +49,7 @@ object Sites {
 object Hex {
     fun encode(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 255) }
     fun pin(input: String): String {
-        val s = input.replace(":", "").replace(" ", "").trim().lowercase()
+        val s = input.filterNot { it == ':' || it.isWhitespace() }.lowercase()
         require(s.matches(Regex("[0-9a-f]{64}"))) { "Der SHA-256-Fingerabdruck muss 64 Hex-Zeichen enthalten." }
         return s
     }

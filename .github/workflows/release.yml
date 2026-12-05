@@ -1,0 +1,83 @@
+name: Signed Android releases
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Test and build unsigned release APKs
+        working-directory: android
+        run: gradle --no-daemon :companion:testReleaseUnitTest :master:testReleaseUnitTest :companion:assembleRelease :master:assembleRelease
+      - name: Stage unsigned APKs
+        run: |
+          mkdir -p dist/unsigned
+          cp android/companion/build/outputs/apk/release/companion-release-unsigned.apk dist/unsigned/HomeProtect-unsigned.apk
+          cp android/master/build/outputs/apk/release/master-release-unsigned.apk dist/unsigned/G5TC-Master-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-intermediate-NOT-installable
+          path: dist/unsigned/
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools build-tools;35.0.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-intermediate-NOT-installable
+          path: dist/unsigned
+      - name: Sign and verify both production APKs
+        env:
+          G5TC_SIGNING_KEY_B64: ${{ secrets.G5TC_SIGNING_KEY_B64 }}
+          G5TC_SIGNING_PASSWORD: ${{ secrets.G5TC_SIGNING_PASSWORD }}
+          G5TC_SIGNING_CERT_SHA256: ${{ vars.G5TC_SIGNING_CERT_SHA256 }}
+        run: bash scripts/sign-apks.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeProtect-Release
+          path: dist/release/HomeProtect-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Master-Release
+          path: dist/release/G5TC-Master-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Release-Checksums
+          path: |
+            dist/release/SHA256SUMS
+            dist/release/SIGNER-SHA256
+          if-no-files-found: error

@@ -37,12 +37,16 @@ object Ui {
         return inner
     }
     fun fingerprint(a: Activity, site: Site, vault: Vault, onSaved: () -> Unit) {
-        val input=EditText(a).apply { hint="64 Hex-Zeichen"; setSingleLine(false); setText(vault.fingerprint(site).orEmpty()) }
-        AlertDialog.Builder(a).setTitle("Router in Haus " + site.id + " koppeln")
+        val input=EditText(a).apply { hint="64 Hex-Zeichen"; setSingleLine(false); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE; setText(vault.fingerprint(site).orEmpty()) }
+        val dialog=AlertDialog.Builder(a).setTitle("Router in Haus " + site.id + " koppeln")
             .setMessage("Verwende den SHA-256-Fingerabdruck aus dem vertrauenswürdigen Router-Terminal. Dies ist kein Router-Passwort. Nicht blind einen fremden Fingerabdruck übernehmen.")
-            .setView(input).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern") { _,_ ->
-                try { vault.setFingerprint(site,input.text.toString()); onSaved() }
-                catch(e: Exception){ Toast.makeText(a,e.message,Toast.LENGTH_LONG).show() }
-            }.show()
+            .setView(input).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try { vault.setFingerprint(site,input.text.toString()); dialog.dismiss(); onSaved() }
+                catch(e: Exception){ input.error=e.message ?: "Ungültiger Fingerabdruck" }
+            }
+        }
+        dialog.show()
     }
 }

@@ -2,6 +2,7 @@ package org.g5tc.homeprotect
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var remove: Button
     private lateinit var trust: Button
     private lateinit var refresh: Button
+    private lateinit var scanQr: Button
+    private var pairingSite: String? = null
     private val ticker = object : Runnable {
         override fun run() {
             if (!running) return
@@ -50,6 +53,7 @@ class MainActivity : Activity() {
         setTheme(if (dark) R.style.Theme_HomeProtect_Dark else R.style.Theme_HomeProtect_Light)
         super.onCreate(savedInstanceState)
         vault=Vault(this)
+        pairingSite=savedInstanceState?.getString("pairingSite")
         appearance=ProtectUi(this,dark)
         val root=appearance.root()
         val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
@@ -91,9 +95,15 @@ class MainActivity : Activity() {
             Ui.fingerprint(this,site,vault){request()}
         }
         refresh=appearance.button("Status aktualisieren",false){request()}
-        listOf(trust,refresh).forEach { appearance.add(root,it,8) }
+        scanQr=appearance.button("Router per QR-Code koppeln",false){
+            val target=current
+            if(target==null){request();return@button}
+            pairingSite=target.id
+            PairingUi.scan(this)
+        }
+        listOf(scanQr,trust,refresh).forEach { appearance.add(root,it,8) }
         appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
-        appearance.add(root,appearance.label("Home Protect 0.2.0",12f,appearance.muted),12)
+        appearance.add(root,appearance.label("Home Protect 0.3.0",12f,appearance.muted),12)
         render()
     }
     private fun chooseAppearance(){
@@ -106,6 +116,19 @@ class MainActivity : Activity() {
                     recreate()
                 }
             }.setNegativeButton("Schließen",null).show()
+    }
+    override fun onSaveInstanceState(outState: Bundle){
+        outState.putString("pairingSite",pairingSite)
+        super.onSaveInstanceState(outState)
+    }
+    @Deprecated("Native Activity scanner callback")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE)return
+        val target=Sites.all.firstOrNull{it.id==pairingSite}
+        pairingSite=null
+        val raw=PairingUi.result(requestCode,resultCode,data)?:return
+        if(target!=null)PairingUi.accept(this,target,vault,raw){lastFetch=0;request()}
     }
     override fun onResume(){super.onResume();running=true;request();ui.removeCallbacks(ticker);ui.post(ticker)}
     override fun onPause(){running=false;ui.removeCallbacks(ticker);super.onPause()}
@@ -149,6 +172,7 @@ class MainActivity : Activity() {
         stateText.text=when{
             error!=null->"Nicht verbunden"
             s?.optBoolean("Legacy")==true->"Bereits manuell verwaltet"
+            s?.optBoolean("Authorized")==false->"Kopplung erneuern"
             state=="active"->"Schutz aktiv"
             state=="paused"->"Werbepause aktiv"
             state=="fallback"->"DNS im Ersatzbetrieb"
@@ -166,7 +190,7 @@ class MainActivity : Activity() {
             else->"Standardmäßig ungefiltert. Du entscheidest selbst."
         }
         stateText.setTextColor(when {
-            error!=null || state=="fallback" || state=="paused" -> appearance.warning
+            error!=null || s?.optBoolean("Authorized")==false || state=="fallback" || state=="paused" -> appearance.warning
             state=="active" -> appearance.accent
             else -> appearance.ink
         })
@@ -180,6 +204,7 @@ class MainActivity : Activity() {
         pause.isEnabled=!busy&&enrolled&&permitted&&state!="paused"
         resume.isEnabled=!busy&&enrolled&&permitted&&state=="paused"
         remove.isEnabled=!busy&&enrolled&&permitted
+        scanQr.isEnabled=!busy&&current!=null
         trust.isEnabled=!busy&&current!=null
         refresh.isEnabled=!busy
     }

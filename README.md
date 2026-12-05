@@ -8,7 +8,7 @@ G5TC Master is a separate local administrator MVP for viewing and removing/pausi
 
 ## Build
 - Router: cd router; go test ./...; CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o g5tc-home-manager .
-- Android: JDK 17, Android SDK 35, Gradle 8.9; cd android; gradle :companion:assembleDebug :master:assembleDebug.
+- Android: JDK 17, Android SDK 35, Gradle 8.9; cd android; gradle :companion:testReleaseUnitTest :master:testReleaseUnitTest :companion:assembleRelease :master:assembleRelease. See [signed releases](docs/ANDROID_RELEASE.md) for installable APKs.
 - The two APKs have distinct application IDs and separate Android Keystore storage.
 
 See [router deployment and security limitations](router/README.md). Router service requires the already deployed and tested G5TC Adblock v0.2 and does not replace it. Existing manually configured devices are intentionally not migrated. Companion filtering is a separate MAC-based opt-in path and uses the same AdGuard instance. Unregistered clients retain original DNS.
@@ -18,3 +18,7 @@ Both apps use native Kotlin Android views, initially German-language UI. No exte
 ## Home Protect 0.2.0
 
 The Companion has a refreshed native UI, system/light/dark appearance selection and state-specific controls. The selected appearance is persisted locally and does not change DNS configuration, enrollment or TLS pinning. Router API and G5TC Master are unchanged. GitHub CI APKs are debug builds; signing keys may vary across runners. If Android refuses an update because of a different signing certificate, do NOT uninstall a registered app without first opting out on the old app (or arranging administrator removal); uninstalling destroys its Keystore token. For reliable future in-place upgrades use a stable, privately held signing key; never publish one in this repository.
+
+## Current Android releases
+
+Home Protect 0.3.0 and Master 0.2.0 support offline QR pairing. Normal CI no longer publishes debug APKs. A manually triggered signed-release workflow produces installable releases after the owner configures the private signing environment. See [setup and migration instructions](docs/ANDROID_RELEASE.md). The router protocol remains compatible with Home Manager 0.1.1.
