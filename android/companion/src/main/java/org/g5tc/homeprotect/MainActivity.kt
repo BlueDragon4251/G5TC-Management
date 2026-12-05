@@ -13,6 +13,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var vault: Vault
+    private lateinit var appearance: ProtectUi
+    private var lastError: String? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private var running = false
@@ -44,35 +46,66 @@ class MainActivity : Activity() {
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
+        val dark = Appearance.isDark(this)
+        setTheme(if (dark) R.style.Theme_HomeProtect_Dark else R.style.Theme_HomeProtect_Light)
         super.onCreate(savedInstanceState)
         vault=Vault(this)
-        val root=Ui.root(this)
-        Ui.add(root,Ui.label(this,"Home Protect",30f,bold=true),0)
-        siteText=Ui.label(this,"Standort wird erkannt…",15f,Ui.muted)
-        Ui.add(root,siteText)
-        val card=Ui.card(this)
-        stateText=Ui.label(this,"Verbindung prüfen",25f,Ui.green,true)
-        detail=Ui.label(this,"Nur dein Gerät. Keine Änderung für andere WLAN-Nutzer.",15f,Ui.muted)
-        countdown=Ui.label(this,"",34f,Ui.green,true)
-        Ui.add(card,stateText,0);Ui.add(card,detail);Ui.add(card,countdown)
-        Ui.add(root,card,24)
-        enroll=Ui.button(this,"Werbeblocker aktivieren"){request("enroll")}
-        pause=Ui.button(this,"Werbung kurz erlauben"){choosePause()}
-        resume=Ui.button(this,"Schutz wieder aktivieren"){request("resume")}
-        remove=Ui.button(this,"Dieses Gerät abmelden"){
+        appearance=ProtectUi(this,dark)
+        val root=appearance.root()
+        val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
+        val heading=appearance.column()
+        heading.addView(appearance.label("Home Protect",28f,bold=true))
+        siteText=appearance.label("Standort wird erkannt…",14f,appearance.muted)
+        heading.addView(siteText)
+        header.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        val theme=appearance.button("Design",false){chooseAppearance()}
+        theme.contentDescription="Darstellung ändern"
+        header.addView(theme,LinearLayout.LayoutParams(-2,-2))
+        appearance.add(root,header,0)
+
+        val card=appearance.card()
+        val shield=ImageView(this).apply {
+            setImageResource(R.drawable.ic_shield)
+            contentDescription=null
+            importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        card.addView(shield,LinearLayout.LayoutParams(appearance.dp(54),appearance.dp(54)))
+        stateText=appearance.label("Verbindung prüfen",25f,appearance.accent,true)
+        detail=appearance.label("Nur dein Gerät. Keine Änderung für andere WLAN-Nutzer.",15f,appearance.muted)
+        countdown=appearance.label("",36f,appearance.accent,true)
+        appearance.add(card,stateText,16);appearance.add(card,detail,8);appearance.add(card,countdown,8)
+        appearance.add(root,card,24)
+        enroll=appearance.button("Werbeblocker aktivieren",true){request("enroll")}
+        pause=appearance.button("Werbung kurz erlauben",true){choosePause()}
+        resume=appearance.button("Schutz wieder aktivieren",true){request("resume")}
+        remove=appearance.button("Dieses Gerät abmelden",false){
             AlertDialog.Builder(this).setTitle("Werbeblocker deaktivieren?")
                 .setMessage("Dein Gerät wird dauerhaft aus der Liste entfernt. Andere Geräte bleiben unverändert.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Abmelden"){_,_->request("remove")}.show()
         }
-        trust=Ui.button(this,"Router koppeln / Fingerabdruck ändern"){
+        listOf(enroll,pause,resume,remove).forEach { appearance.add(root,it,12) }
+        appearance.add(root,appearance.label("Router",16f,bold=true),28)
+        trust=appearance.button("Router koppeln / Fingerabdruck ändern",false){
             val site=current
             if(site==null){request();return@button}
             Ui.fingerprint(this,site,vault){request()}
         }
-        refresh=Ui.button(this,"Status aktualisieren"){request()}
-        listOf(enroll,pause,resume,remove,trust,refresh).forEach { Ui.add(root,it) }
-        Ui.add(root,Ui.label(this,"DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,Ui.muted),24)
+        refresh=appearance.button("Status aktualisieren",false){request()}
+        listOf(trust,refresh).forEach { appearance.add(root,it,8) }
+        appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
+        appearance.add(root,appearance.label("Home Protect 0.2.0",12f,appearance.muted),12)
         render()
+    }
+    private fun chooseAppearance(){
+        val modes=Appearance.modes
+        AlertDialog.Builder(this).setTitle("Darstellung")
+            .setSingleChoiceItems(arrayOf("Systemeinstellung","Hell","Dunkel"),modes.indexOf(Appearance.mode(this))){dialog,i->
+                dialog.dismiss()
+                if(Appearance.mode(this)!=modes[i]){
+                    Appearance.save(this,modes[i])
+                    recreate()
+                }
+            }.setNegativeButton("Schließen",null).show()
     }
     override fun onResume(){super.onResume();running=true;request();ui.removeCallbacks(ticker);ui.post(ticker)}
     override fun onPause(){running=false;ui.removeCallbacks(ticker);super.onPause()}
@@ -101,11 +134,13 @@ class MainActivity : Activity() {
                 if(isDestroyed)return@runOnUiThread
                 current=site;snapshot=data;busy=false
                 pauseEnd=SystemClock.elapsedRealtime()+1000L*(data?.optInt("Remaining",0)?:0)
-                render(failure)
+                lastError=failure
+                render()
             }
         }
     }
-    private fun render(error:String?=null){
+    private fun render(){
+        val error=lastError
         val s=snapshot
         val state=s?.optString("State")?:"unknown"
         val enrolled=s?.optBoolean("Registered")==true
@@ -130,7 +165,17 @@ class MainActivity : Activity() {
             state=="pending"->"Der Router übernimmt die Änderung beim nächsten erfolgreichen Gesundheitscheck."
             else->"Standardmäßig ungefiltert. Du entscheidest selbst."
         }
+        stateText.setTextColor(when {
+            error!=null || state=="fallback" || state=="paused" -> appearance.warning
+            state=="active" -> appearance.accent
+            else -> appearance.ink
+        })
+        countdown.visibility=if(state=="paused") android.view.View.VISIBLE else android.view.View.GONE
         if(state!="paused")countdown.text=""
+        enroll.visibility=if(!enrolled) android.view.View.VISIBLE else android.view.View.GONE
+        pause.visibility=if(enrolled&&state!="paused") android.view.View.VISIBLE else android.view.View.GONE
+        resume.visibility=if(enrolled&&state=="paused") android.view.View.VISIBLE else android.view.View.GONE
+        remove.visibility=if(enrolled) android.view.View.VISIBLE else android.view.View.GONE
         enroll.isEnabled=!busy&&s!=null&&permitted&&!enrolled
         pause.isEnabled=!busy&&enrolled&&permitted&&state!="paused"
         resume.isEnabled=!busy&&enrolled&&permitted&&state=="paused"

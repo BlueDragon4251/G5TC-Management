@@ -14,3 +14,7 @@ G5TC Master is a separate local administrator MVP for viewing and removing/pausi
 See [router deployment and security limitations](router/README.md). Router service requires the already deployed and tested G5TC Adblock v0.2 and does not replace it. Existing manually configured devices are intentionally not migrated. Companion filtering is a separate MAC-based opt-in path and uses the same AdGuard instance. Unregistered clients retain original DNS.
 
 Both apps use native Kotlin Android views, initially German-language UI. No external service, cloud, public port forwarding or embedded secrets. This first implementation requires on-router and real Android-device testing before production use.
+
+## Home Protect 0.2.0
+
+The Companion has a refreshed native UI, system/light/dark appearance selection and state-specific controls. The selected appearance is persisted locally and does not change DNS configuration, enrollment or TLS pinning. Router API and G5TC Master are unchanged. GitHub CI APKs are debug builds; signing keys may vary across runners. If Android refuses an update because of a different signing certificate, do NOT uninstall a registered app without first opting out on the old app (or arranging administrator removal); uninstalling destroys its Keystore token. For reliable future in-place upgrades use a stable, privately held signing key; never publish one in this repository.

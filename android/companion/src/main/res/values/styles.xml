@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HomeProtect.Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#155E54</item>
+        <item name="android:windowBackground">#F7FAF8</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="Theme.HomeProtect.Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#83D7BC</item>
+        <item name="android:windowBackground">#101716</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="Theme.HomeProtect" parent="Theme.HomeProtect.Light"/>
+</resources>
