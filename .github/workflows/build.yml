@@ -1,0 +1,71 @@
+name: Build Home Protect and G5TC Master
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  router:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: router
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Test router code
+        run: go test -race -v ./...
+      - name: Build ARM64 package
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o g5tc-home-manager .
+          sh -n install.sh
+          tar -czf G5TC_Home_Manager_ARM64.tar.gz g5tc-home-manager install.sh README.md
+          sha256sum G5TC_Home_Manager_ARM64.tar.gz > G5TC_Home_Manager_ARM64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Home-Manager-ARM64
+          path: |
+            router/G5TC_Home_Manager_ARM64.tar.gz
+            router/G5TC_Home_Manager_ARM64.tar.gz.sha256
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build both APKs
+        working-directory: android
+        run: gradle --no-daemon :companion:assembleDebug :master:assembleDebug
+      - name: Prepare artifacts
+        run: |
+          mkdir -p dist
+          cp android/companion/build/outputs/apk/debug/companion-debug.apk dist/HomeProtect-debug.apk
+          cp android/master/build/outputs/apk/debug/master-debug.apk dist/G5TC-Master-debug.apk
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeProtect-Android
+          path: dist/HomeProtect-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Master-Android
+          path: dist/G5TC-Master-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APK-SHA256SUMS
+          path: dist/SHA256SUMS
+          if-no-files-found: error
