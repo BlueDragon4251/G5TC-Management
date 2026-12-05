@@ -23,7 +23,8 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o g5tc-home-manager .
           sh -n install.sh
-          tar -czf G5TC_Home_Manager_ARM64.tar.gz g5tc-home-manager install.sh README.md
+          sh -n upgrade.sh
+          tar -czf G5TC_Home_Manager_ARM64.tar.gz g5tc-home-manager install.sh upgrade.sh README.md
           sha256sum G5TC_Home_Manager_ARM64.tar.gz > G5TC_Home_Manager_ARM64.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:

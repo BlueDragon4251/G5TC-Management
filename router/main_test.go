@@ -36,3 +36,33 @@ func TestStrictJSON(t *testing.T){
  r:=httptest.NewRequest(http.MethodPost,"/v1/self/enroll",strings.NewReader("{\"ip\":\"192.168.254.40\"}"));r.Header.Set("Content-Type","application/json")
  if _,e:=decode(httptest.NewRecorder(),r);e==nil{t.Fatal("arbitrary IP accepted")}
 }
+
+func TestNoRTCLeaseFormat(t *testing.T){
+ c:=tc();c.LeaseFormat="duration"
+ const now=1796500000
+ // Synthetic addresses; reproduce the ZTE 86400-second duration format.
+ v:=parseLeases("86400 02:00:00:00:00:01 192.168.254.100 x *\n3600 02:00:00:00:00:02 192.168.254.101 x *\n0 02:00:00:00:00:03 192.168.254.102 x *\n-1 02:00:00:00:00:04 192.168.254.103 x *\n1796500100 02:00:00:00:00:05 192.168.254.104 x *\n86400 02:00:00:00:00:06 192.168.8.100 x *",now,c)
+ if len(v)!=3||v["02:00:00:00:00:01"].IP.String()!="192.168.254.100"{t.Fatal(v)}
+}
+func TestEpochLeaseFormatDoesNotAcceptDuration(t *testing.T){
+ c:=tc();c.LeaseFormat="epoch"
+ const now=1796500000
+ v:=parseLeases("86400 02:00:00:00:00:01 192.168.254.100 x *\n1796500001 02:00:00:00:00:02 192.168.254.101 x *\n1796499999 02:00:00:00:00:03 192.168.254.102 x *",now,c)
+ if len(v)!=1||v["02:00:00:00:00:02"].IP.String()!="192.168.254.101"{t.Fatal(v)}
+}
+func TestLeaseFormatDetection(t *testing.T){
+ for _,x:=range []struct{override,output,want string}{
+  {"auto","Dnsmasq version 2.90\nCompile time options: IPv6 no-RTC UBus DHCP","duration"},
+  {"","Dnsmasq version 2.90\nCompile time options: IPv6 UBus DHCP","epoch"},
+  {"duration","Dnsmasq vendor build","duration"},
+  {"epoch","Dnsmasq no-RTC","epoch"},
+ }{
+  got,e:=leaseFormat(x.override,x.output);if e!=nil||got!=x.want{t.Fatal(got,e)}
+ }
+ if _,e:=leaseFormat("guess","");e==nil{t.Fatal("invalid mode accepted")}
+}
+func TestNoRTCConflictingLeases(t *testing.T){
+ c:=tc();c.LeaseFormat="duration"
+ v:=parseLeases("86400 02:00:00:00:00:01 192.168.254.100 x *\n86400 02:00:00:00:00:02 192.168.254.100 x *",1796500000,c)
+ if len(v)!=0{t.Fatal(v)}
+}

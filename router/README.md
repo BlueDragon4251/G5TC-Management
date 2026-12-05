@@ -14,3 +14,12 @@ Local HTTPS API:
 - X-Home-Protect: 1 on every request; JSON on POST; Authorization: Bearer <64 hex>. Separate admin token from g5tc-home-manager admin-token; keep private. No CORS. No arbitrary commands.
 
 To disable: /etc/init.d/g5tc-home-manager stop; /etc/init.d/g5tc-home-manager disable; ipset flush g5hp_active. Empty dedicated chains are harmless. Existing v0.2 still runs. Verify IPv4/IPv6 DNS, another unenrolled client, timed pause, agent/AdGuard failure and reboot before regular use.
+
+
+## G5TC DHCP lease compatibility (0.1.1)
+
+The first column in dnsmasq's lease file can be a duration in seconds when dnsmasq was compiled with HAVE_BROKEN_RTC (reported as `no-RTC` in --version). The manager now detects this at startup. An explicit `/data/g5tc-manager/lease-format` value of `duration` or `epoch` can override detection for vendor builds; `auto` uses detection. In duration mode the running dnsmasq daemon owns expiry/pruning; the lease file's mtime is not a renewal timestamp. Durations above one year are intentionally rejected. The original source-IP, MAC/ARP, DHCP match, local-interface and token checks remain in place. Mesh does not require disabling those checks.
+
+For existing installations extract the ARM64 artifact and run `sh upgrade.sh ./g5tc-home-manager duration` on a G5TC confirmed to use durations, or `auto` for standard detection. The script replaces only the companion service binary and format setting, saves the old binary and rolls back if the listener fails to return. The certificate, admin token, enrolled devices, AdGuard v0.2 and Site-to-Site are unchanged. Existing app APKs need no update.
+
+Run `/data/g5tc-manager/g5tc-home-manager check-client CLIENT_IPV4` locally as root to see the selected lease format and whether ARP and DHCP agree. This reports local device information only; do not publish output with real addresses or tokens. The diagnostic is read-only. App registrations remain subject to the existing household-LAN trust model.

@@ -41,9 +41,10 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
+ version = "0.1.1"
 )
 type device struct { TokenHash string }
-type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr }
+type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
 type view struct { House string; State string; Healthy bool; Registered bool; Paired bool; Authorized bool; Remaining int; Legacy bool }
 type adminView struct { House string; Healthy bool; Devices []adminDevice }
 type adminDevice struct { MAC string; State string; Remaining int }
@@ -88,11 +89,51 @@ func normalizeMAC(s string)string{
  if m.String()=="00:00:00:00:00:00"{return ""}
  return m.String()
 }
+// dnsmasq built with HAVE_BROKEN_RTC writes the lease LENGTH, not
+// an epoch expiry. The live daemon maintains and prunes the lease file;
+// its modification time is NOT the individual lease renewal time.
+func detectLeaseFormat(versionOutput string)string{
+ for _,field:=range strings.Fields(versionOutput){
+  if field=="no-RTC"{return "duration"}
+ }
+ return "epoch"
+}
+func leaseFormat(override string, versionOutput string)(string,error){
+ switch override{
+ case "", "auto":return detectLeaseFormat(versionOutput),nil
+ case "epoch","duration":return override,nil
+ default:return "",errors.New("invalid lease-format: expected auto, epoch or duration")
+ }
+}
+func configureLeases(c *config)error{
+ mode,e:=readTrim(base+"/lease-format")
+ if e!=nil&&!os.IsNotExist(e){return e}
+ if mode==""&&e==nil{return errors.New("empty lease-format")}
+ var output string
+ if mode==""||mode=="auto"{
+  output,e=runCommand("/usr/sbin/dnsmasq","--version")
+  if e!=nil{return fmt.Errorf("cannot detect dnsmasq lease format: %w",e)}
+  if !strings.Contains(strings.ToLower(output),"dnsmasq"){return errors.New("unexpected dnsmasq version output")}
+ }
+ c.LeaseFormat,e=leaseFormat(mode,output)
+ return e
+}
+func validLeaseTime(value,now int64,format string)bool{
+ if value<0{return false}
+ switch format{
+ case "","epoch":return value==0||value>now
+ case "duration":
+  // Zero is dnsmasq's infinite lease marker. Reject timestamp-like values
+  // and implausibly long durations instead of guessing per record.
+  return value<=365*24*60*60
+ default:return false
+ }
+}
 func parseLeases(s string, now int64, c config)map[string]lease{
  byMAC:=map[string]lease{}; byIP:=map[netip.Addr]string{};bad:=map[string]bool{}
  for _,line:=range strings.Split(s,"\n"){
   f:=strings.Fields(line);if len(f)<3{continue}
-  exp,e:=strconv.ParseInt(f[0],10,64);if e!=nil||(exp!=0&&exp<=now){continue}
+  exp,e:=strconv.ParseInt(f[0],10,64);if e!=nil||!validLeaseTime(exp,now,c.LeaseFormat){continue}
   mac:=normalizeMAC(f[1]);ip,e:=netip.ParseAddr(f[2]);if mac==""||e!=nil||!validIP(c,ip){continue}
   if old,ok:=byMAC[mac];ok&&old.IP!=ip{bad[mac]=true}
   if old,ok:=byIP[ip];ok&&old!=mac{bad[old]=true;bad[mac]=true}
@@ -116,11 +157,16 @@ func neighborMAC(s string,ip netip.Addr)string{
 }
 func (m *manager) peer(r *http.Request)(lease,error){
  host,_,e:=net.SplitHostPort(r.RemoteAddr);if e!=nil{return lease{},e}
- ip,e:=netip.ParseAddr(host);if e!=nil||!validIP(m.c,ip){return lease{},errors.New("only direct local LAN clients")}
+ ip,e:=netip.ParseAddr(host);if e!=nil{return lease{},errors.New("invalid peer IP")}
+ return m.identifyIP(ip)
+}
+func (m *manager) identifyIP(ip netip.Addr)(lease,error){
+ if !validIP(m.c,ip){return lease{},errors.New("only direct local LAN clients")}
  out,e:=m.run("ip","-4","neigh","show","to",ip.String(),"dev",iface);if e!=nil{return lease{},e}
  mac:=neighborMAC(out,ip);if mac==""{return lease{},errors.New("client MAC not resolved")}
  lm,e:=m.leaseMap();if e!=nil{return lease{},e}
- l,ok:=lm[mac];if !ok||l.IP!=ip{return lease{},errors.New("a current DHCP lease matching ARP is required")}
+ l,ok:=lm[mac];if !ok{return lease{},errors.New("ARP MAC has no valid unambiguous DHCP lease")}
+ if l.IP!=ip{return lease{},errors.New("DHCP lease IP does not match ARP peer")}
  return l,nil
 }
 func digest(token string)string{h:=sha256.Sum256([]byte(token));return hex.EncodeToString(h[:])}
@@ -325,6 +371,7 @@ func fingerprint()(string,error){
  h:=sha256.Sum256(p.Bytes);return hex.EncodeToString(h[:]),nil
 }
 func serve(c config)error{
+ if e:=configureLeases(&c);e!=nil{return e}
  token,e:=readTrim(base+"/admin.token");if e!=nil||!validToken(token){return errors.New("admin token missing or invalid")}
  m:=&manager{c:c,devices:map[string]device{},paused:map[string]time.Time{},last:map[string]bool{},run:runCommand,path:base+"/companion.json",adminHash:digest(token)}
  if b,e:=os.ReadFile(m.path);e==nil{if e=json.Unmarshal(b,&m.devices);e!=nil{return e};if m.devices==nil{return errors.New("invalid registry")}}else if !os.IsNotExist(e){return e}
@@ -335,11 +382,21 @@ func serve(c config)error{
  defer ln.Close()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:20*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
- log.Printf("Home Protect house %s listening locally on %s",c.House,ln.Addr())
+ log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
  return srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
 }
 func main(){
- if len(os.Args)!=2{log.Fatal("usage: g5tc-home-manager init|fingerprint|admin-token|serve")}
+ if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
+ if len(os.Args)==3&&os.Args[1]=="check-client"{
+  c,e:=loadConfig();if e!=nil{log.Fatal(e)}
+  if e=configureLeases(&c);e!=nil{log.Fatal(e)}
+  fmt.Printf("lease_format=%s\n",c.LeaseFormat)
+  ip,e:=netip.ParseAddr(os.Args[2]);if e!=nil{log.Fatal("invalid IPv4")}
+  m:=&manager{c:c,run:runCommand}
+  l,e:=m.identifyIP(ip);if e!=nil{log.Fatal(e)}
+  fmt.Printf("client_verified=true ip=%s mac=%s legacy=%t\n",l.IP,l.MAC,m.legacy(l));return
+ }
+ if len(os.Args)!=2{log.Fatal("usage: g5tc-home-manager init|fingerprint|admin-token|serve|version|check-client IP")}
  c,e:=loadConfig();if e!=nil{log.Fatal(e)}
  switch os.Args[1]{
  case "init":e=initialize(c)
