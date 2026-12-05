@@ -1,0 +1,10 @@
+**/.gradle/
+**/build/
+**/local.properties
+*.apk
+*.jks
+*.keystore
+*.pem
+*.token
+companion.json
+router/g5tc-home-manager
