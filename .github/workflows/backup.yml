@@ -1,0 +1,71 @@
+name: Build encrypted G5TC backup tools
+on:
+  push:
+    paths:
+      - 'backup/**'
+      - '.github/workflows/backup.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Fetch and verify official age 1.4.0 distributions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/age-native /tmp/age-router /tmp/age-win
+          url=https://github.com/FiloSottile/age/releases/download/v1.4.0
+          curl -fsSL --retry 3 "$url/age-v1.4.0-linux-amd64.tar.gz" -o /tmp/native.tar.gz
+          curl -fsSL --retry 3 "$url/age-v1.4.0-linux-arm64.tar.gz" -o /tmp/router.tar.gz
+          curl -fsSL --retry 3 "$url/age-v1.4.0-windows-amd64.zip" -o /tmp/win.zip
+          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  /tmp/native.tar.gz' | sha256sum -c
+          echo '2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436  /tmp/router.tar.gz' | sha256sum -c
+          echo '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f  /tmp/win.zip' | sha256sum -c
+          tar -xzf /tmp/native.tar.gz -C /tmp/age-native
+          tar -xzf /tmp/router.tar.gz -C /tmp/age-router
+          unzip -q /tmp/win.zip -d /tmp/age-win
+      - name: Test real encrypted backup roundtrip and tamper rejection
+        working-directory: backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          export G5TC_TEST_AGE="$(find /tmp/age-native -type f -name age -print -quit)"
+          export G5TC_TEST_AGE_KEYGEN="$(find /tmp/age-native -type f -name age-keygen -print -quit)"
+          test -x "$G5TC_TEST_AGE"
+          test -x "$G5TC_TEST_AGE_KEYGEN"
+          go test -race -v ./...
+      - name: Build ARM64 router and Windows x64 bundles
+        working-directory: backup
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist/backup-router ../dist/backup-windows
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/backup-router/g5tc-backup .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/backup-windows/g5tc-backup.exe .
+          cp "$(find /tmp/age-router -type f -name age -print -quit)" ../dist/backup-router/age
+          cp "$(find /tmp/age-win -type f -name age.exe -print -quit)" ../dist/backup-windows/age.exe
+          cp "$(find /tmp/age-win -type f -name age-keygen.exe -print -quit)" ../dist/backup-windows/age-keygen.exe
+          cp README.md ../dist/backup-router/
+          cp README.md ../dist/backup-windows/
+          ( cd ../dist/backup-router; tar -czf ../G5TC_Backup_ARM64.tar.gz age g5tc-backup README.md )
+          ( cd ../dist; sha256sum G5TC_Backup_ARM64.tar.gz > G5TC_Backup_ARM64.tar.gz.sha256 )
+          ( cd ../dist/backup-windows; sha256sum *.exe > SHA256SUMS.txt )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Backup-ARM64
+          path: |
+            dist/G5TC_Backup_ARM64.tar.gz
+            dist/G5TC_Backup_ARM64.tar.gz.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Backup-Windows-x64
+          path: dist/backup-windows/
+          if-no-files-found: error
