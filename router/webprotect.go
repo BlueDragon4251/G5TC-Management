@@ -34,7 +34,7 @@ const webCookie="__Host-G5TCProtect"
 //go:embed web/*
 var webAssets embed.FS
 
-type webConfig struct{ Hostname string }
+type webConfig struct{ Hostname string; StandardHTTPS bool `json:",omitempty"` }
 func validWebHostname(host string)bool{
  if len(host)>253||host!=strings.ToLower(host)||!strings.Contains(host,".")||net.ParseIP(host)!=nil{return false}
  for _,label:=range strings.Split(host,"."){if !labelPattern.MatchString(label){return false}}
@@ -62,17 +62,33 @@ func loadWebCertificate(c webConfig)(tls.Certificate,*x509.Certificate,error){
  leaf,e:=validateWebCertificate(c,cert,time.Now())
  return cert,leaf,e
 }
-func webURL(c webConfig)string{return "https://"+c.Hostname+":"+webPort}
+// The listener still uses the dedicated LAN socket on 9446. StandardHTTPS
+// opts into an external, explicitly provisioned LAN-only 443 redirect.
+// Never take over the vendor's wildcard 443 listener.
+func webURL(c webConfig)string{
+ if c.StandardHTTPS{return "https://"+c.Hostname}
+ return "https://"+c.Hostname+":"+webPort
+}
+func webHostAllowed(c webConfig,host string)bool{
+ host=strings.ToLower(host)
+ if c.StandardHTTPS{return host==c.Hostname||host==c.Hostname+":443"}
+ return host==c.Hostname+":"+webPort
+}
 func webCommand(args []string)error{
  switch args[0]{
  case "web-config":
-  if len(args)!=2{return errors.New("usage: web-config FQDN (install web-cert.pem and web-key.pem first)")}
-  c:=webConfig{Hostname:args[1]}
+  if len(args)<2||len(args)>3||(len(args)==3&&args[2]!="standard-https"){return errors.New("usage: web-config FQDN [standard-https] (install web-cert.pem and web-key.pem first)")}
+  c:=webConfig{Hostname:args[1],StandardHTTPS:len(args)==3}
   if _,_,e:=loadWebCertificate(c);e!=nil{return e}
   b,e:=json.Marshal(c);if e!=nil{return e}
   if e=atomic(webConfigPath,b);e!=nil{return e}
   fmt.Println("configured=true\nurl="+webURL(c)+"/")
-  fmt.Println("Configure the local DNS hostname to this router's LAN IP and restart g5tc-home-manager. Browser must trust the TLS chain.")
+  if c.StandardHTTPS{
+   fmt.Println("Standard HTTPS requires a separately verified LAN-only virtual IP and TCP 443 redirect to the gateway TCP 9446. No network changes made.")
+  }else{
+   fmt.Println("Configure the local DNS hostname to this router's LAN IP.")
+  }
+  fmt.Println("Restart g5tc-home-manager. Browser must trust the TLS chain.")
   return nil
  case "web-status":
   if len(args)!=1{return errors.New("usage: web-status")}
@@ -80,7 +96,7 @@ func webCommand(args []string)error{
   if os.IsNotExist(e){fmt.Println("configured=false");return nil}
   if e!=nil{return e}
   _,leaf,e:=loadWebCertificate(c);if e!=nil{return e}
-  fmt.Printf("configured=true\nurl=%s/\ncertificate_expires=%s\n",webURL(c),leaf.NotAfter.UTC().Format(time.RFC3339))
+  fmt.Printf("configured=true\nurl=%s/\nstandard_https=%t\nbackend_port=%s\ncertificate_expires=%s\n",webURL(c),c.StandardHTTPS,webPort,leaf.NotAfter.UTC().Format(time.RFC3339))
   fmt.Println("Verify listener and trusted browser access separately.")
   return nil
  case "web-disable":
@@ -138,7 +154,7 @@ func newWebHandler(c webConfig,local,verified func(*http.Request)bool,enabled fu
  origin:=webURL(c)
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   webHeaders(w)
-  if r.TLS==nil||strings.ToLower(r.Host)!=c.Hostname+":"+webPort||r.URL.IsAbs()||r.URL.RawPath!=""||!local(r){problem(w,403,"local HTTPS client required");return}
+  if r.TLS==nil||!webHostAllowed(c,r.Host)||r.URL.IsAbs()||r.URL.RawPath!=""||!local(r){problem(w,403,"local HTTPS client required");return}
   if !enabled(){problem(w,503,"web companion disabled");return}
   if strings.HasPrefix(r.URL.Path,"/api/"){
    native:=webNativePath(r.Method,r.URL.Path)

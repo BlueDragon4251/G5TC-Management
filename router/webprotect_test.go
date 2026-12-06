@@ -13,7 +13,7 @@ import(
 // httptest's absolute target leaves URL.IsAbs set, unlike browser traffic.
 func webTestRequest(c webConfig,method,path string,body io.Reader)*http.Request{
  r:=httptest.NewRequest(method,path,body)
- r.Host=c.Hostname+":"+webPort
+ r.Host=strings.TrimPrefix(webURL(c),"https://")
  r.TLS=&tls.ConnectionState{}
  return r
 }
@@ -80,4 +80,36 @@ func TestWebAssetsAndHostIsolation(t *testing.T){
   switch bad{case "host":r.Host="evil.example:9446";case "no-tls":r.TLS=nil;case "absolute":r=httptest.NewRequest("GET",webURL(c)+"/",nil)}
   w:=httptest.NewRecorder();h.ServeHTTP(w,r);if w.Code!=403{t.Fatal(bad,w.Code)}
  }
+}
+
+
+func TestWebStandardHTTPSOrigin(t *testing.T){
+ c:=webConfig{Hostname:"protect.example.com",StandardHTTPS:true}
+ if webURL(c)!="https://protect.example.com"{t.Fatal(webURL(c))}
+ for _,host:=range []string{"protect.example.com","protect.example.com:443","PROTECT.EXAMPLE.COM"}{
+  if !webHostAllowed(c,host){t.Fatal(host)}
+ }
+ for _,host:=range []string{"protect.example.com:9446","protect.example.com.evil.example","192.168.254.254","master.example.com","protect.example.com:80"}{
+  if webHostAllowed(c,host){t.Fatal(host)}
+ }
+ calls:=0
+ h:=newWebHandler(c,func(*http.Request)bool{return true},func(*http.Request)bool{return true},func()bool{return true},http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  calls++;jsonOut(w,200,map[string]bool{"OK":true})
+ }))
+ r:=webTestRequest(c,"GET","/api/self",nil);r.Header.Set("X-Home-Protect-Web","1")
+ w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+ cookies:=w.Result().Cookies()
+ if w.Code!=200||len(cookies)!=1{t.Fatal(w.Code)}
+ for _,x:=range []struct{origin,host string;code int}{
+  {webURL(c),c.Hostname,200},
+  {webURL(c),c.Hostname+":443",200},
+  {webURL(c)+":9446",c.Hostname,403},
+  {"https://master.example.com",c.Hostname,403},
+  {webURL(c),c.Hostname+":9446",403},
+ }{
+  r:=webTestRequest(c,"POST","/api/self/pause",strings.NewReader("{\"Seconds\":60}"));r.Host=x.host
+  r.AddCookie(cookies[0]);r.Header.Set("X-Home-Protect-Web","1");r.Header.Set("Origin",x.origin);r.Header.Set("Content-Type","application/json")
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r);if w.Code!=x.code{t.Fatal(x,w.Code)}
+ }
+ if calls!=3{t.Fatal(calls)}
 }
