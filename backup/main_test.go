@@ -57,3 +57,8 @@ func TestAgeRoundTrip(t *testing.T){
  b[len(b)-1]^=1;bad:=filepath.Join(dir,"bad.age");if e=os.WriteFile(bad,b,0600);e!=nil{t.Fatal(e)}
  if _,e=decryptArchive(age,identity,bad,"");e==nil{t.Fatal("tampered ciphertext accepted")}
 }
+
+func TestAutomationScope(t *testing.T){
+ for _,p:=range []string{"etc/crontabs/root","data/g5tc-backup/backup-auto.sh","data/g5tc-backup/ensure-schedule.sh","data/g5tc-backup/recipient.txt"}{if !safeName(p){t.Fatal("not included",p)}}
+ for _,p:=range []string{"data/g5tc-backups/house2-baseline-20261206.tar.gz.age","data/g5tc-backup/identity.txt","data/g5tc-backup/time-recovery/zwrt_zte_sntp.before"}{if safeName(p){t.Fatal("unexpected inclusion",p)}}
+}

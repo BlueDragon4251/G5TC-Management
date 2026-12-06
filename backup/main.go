@@ -50,6 +50,7 @@ type source struct{ Name string; Info fs.FileInfo }
 var exact=[]string{
  "etc/rc.local","etc/openwrt_release","etc/os-release",
  "etc/g5tc-s2s-firewall.sh","etc/g5tc-web-firewall.sh","etc/g5tc-boot-recovery.sh",
+ "etc/crontabs/root","data/g5tc-backup/backup-auto.sh","data/g5tc-backup/ensure-schedule.sh","data/g5tc-backup/recipient.txt",
 }
 var trees=[]string{"etc/config","etc/dropbear","data/g5tc-adblock","data/g5tc-s2s","data/tailscale","data/adguardhome","data/g5tc-manager"}
 var essential=[]string{
@@ -270,6 +271,18 @@ func report(m manifest){
  for _,p:=range m.Missing{fmt.Println("missing_optional:",p)}
  for _,p:=range m.SkippedLinks{fmt.Println("skipped_symlink:",p)}
 }
+// Windows does not enforce Unix 0700 on Mkdir. Remove inherited ACLs before
+// any decrypted bytes are written. Failure aborts staging.
+func restrictStage(dst string)error{
+ if runtime.GOOS!="windows"{return nil}
+ sys:=filepath.Join(os.Getenv("SystemRoot"),"System32")
+ b,e:=exec.Command(filepath.Join(sys,"whoami.exe"),"/user","/fo","csv","/nh").Output()
+ if e!=nil{return errors.New("cannot identify Windows account SID")}
+ sid:=regexp.MustCompile("S-1-[0-9]+(?:-[0-9]+)+").FindString(string(b))
+ if sid==""{return errors.New("cannot parse Windows account SID")}
+ if e=exec.Command(filepath.Join(sys,"icacls.exe"),dst,"/inheritance:r","/grant:r","*"+sid+":(OI)(CI)F").Run();e!=nil{return errors.New("cannot secure Windows stage ACL")}
+ return nil
+}
 func run()error{
  if len(os.Args)<2{return errors.New("usage: g5tc-backup create PUBLIC_RECIPIENT_FILE OUTPUT.age | verify IDENTITY_FILE INPUT.age | stage IDENTITY_FILE INPUT.age NEW_PRIVATE_DIR")}
  age,e:=agePath();if e!=nil{return e}
@@ -289,6 +302,7 @@ func run()error{
   dst,e:=filepath.Abs(os.Args[4]);if e!=nil{return e}
   if e=os.Mkdir(dst,0700);e!=nil{return e}
   ok:=false;defer func(){if !ok{_=os.RemoveAll(dst)}}()
+  if e=restrictStage(dst);e!=nil{return e}
   m,e:=decryptArchive(age,os.Args[2],os.Args[3],dst);if e!=nil{return e}
   b,e:=json.MarshalIndent(m,"","  ");if e!=nil{return e}
   if e=os.WriteFile(filepath.Join(dst,manifestName),b,0600);e!=nil{return e}

@@ -41,6 +41,8 @@ jobs:
           test -x "$G5TC_TEST_AGE"
           test -x "$G5TC_TEST_AGE_KEYGEN"
           go test -race -v ./...
+      - name: Check automation shell syntax
+        run: sh -n backup/backup-auto.sh && sh -n backup/ensure-schedule.sh && sh -n backup/install-backup.sh
       - name: Build ARM64 router and Windows x64 bundles
         working-directory: backup
         shell: bash
@@ -52,9 +54,9 @@ jobs:
           cp "$(find /tmp/age-router -type f -name age -print -quit)" ../dist/backup-router/age
           cp "$(find /tmp/age-win -type f -name age.exe -print -quit)" ../dist/backup-windows/age.exe
           cp "$(find /tmp/age-win -type f -name age-keygen.exe -print -quit)" ../dist/backup-windows/age-keygen.exe
-          cp README.md ../dist/backup-router/
+          cp README.md backup-auto.sh ensure-schedule.sh install-backup.sh ../dist/backup-router/
           cp README.md ../dist/backup-windows/
-          ( cd ../dist/backup-router; tar -czf ../G5TC_Backup_ARM64.tar.gz age g5tc-backup README.md )
+          ( cd ../dist/backup-router; tar -czf ../G5TC_Backup_ARM64.tar.gz age g5tc-backup README.md backup-auto.sh ensure-schedule.sh install-backup.sh )
           ( cd ../dist; sha256sum G5TC_Backup_ARM64.tar.gz > G5TC_Backup_ARM64.tar.gz.sha256 )
           ( cd ../dist/backup-windows; sha256sum *.exe > SHA256SUMS.txt )
       - uses: actions/upload-artifact@v4
