@@ -50,5 +50,5 @@ if (!(Test-Path -LiteralPath $recipient)) { throw 'Public recipient not found. N
 $value = (Get-Content -LiteralPath $recipient -Raw).Trim()
 if ($value -notmatch '^age1pq1[0-9a-z]+$') { throw 'Expected hybrid PUBLIC recipient only' }
 [IO.File]::WriteAllText((Join-Path $root 'recipient.txt'), ($value + [char]10), [Text.Encoding]::ASCII)
-Write-Host 'Executables and public recipient prepared. Fresh-house AdGuardHome.yaml and optional independent certificate pair are still required.'
-Write-Host 'Run Complete-Payload.ps1 only after preparing the fresh-house configuration locally.'
+Write-Host 'Executables and public recipient prepared. Fresh AdGuard configuration and optional first certificate are generated on the target router.'
+Write-Host 'Run Complete-Payload.ps1 to generate the payload checksums.'

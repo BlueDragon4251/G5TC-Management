@@ -1,7 +1,7 @@
-# Generate local payload checksums after fresh-house configuration is prepared.
+# Generate local payload checksums for the five executable files.
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot 'payload'
-$files = @('tailscale','tailscaled','AdGuardHome','dnsprobe','lego','AdGuardHome.yaml')
+$files = @('tailscale','tailscaled','AdGuardHome','dnsprobe','lego')
 $lines = foreach ($name in $files) {
   $p = Join-Path $dir $name
   if (!(Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing $name" }

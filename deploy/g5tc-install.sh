@@ -22,7 +22,7 @@ HM=/data/g5tc-manager/g5tc-home-manager
 [ -t 0 ] || fail "Run on trusted local interactive SSH"
 sh "$SRC/preflight.sh" "$HOUSE"
 [ "$(id -u)" = 0 ] && [ "$(uname -m)" = aarch64 ] || fail "Root ARM64 required"
-for x in ip iptables ip6tables ipset conntrack flock arping sha256sum uci crontab netstat; do command -v "$x" >/dev/null || fail "Missing $x"; done
+for x in ip iptables ip6tables ipset conntrack flock arping sha256sum uci crontab netstat curl stty; do command -v "$x" >/dev/null || fail "Missing $x"; done
 iptables -V | grep -q '(legacy)' || fail "iptables legacy required"
 [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || fail "IPv4 forwarding off"
 [ -z "$(uci changes firewall)" ] && [ -z "$(uci changes dhcp)" ] || fail "Pending UCI changes"
@@ -30,7 +30,7 @@ iptables -V | grep -q '(legacy)' || fail "iptables legacy required"
 [ -c /dev/net/tun ] || fail "TUN missing"
 # Separate checksummed code bundle and locally supplied third-party binaries.
 (cd "$SRC" && sha256sum -c SHA256SUMS) || fail "Bundle checksum"
-for f in payload/tailscale payload/tailscaled payload/AdGuardHome payload/dnsprobe payload/lego payload/AdGuardHome.yaml recipient.txt; do [ -s "$SRC/$f" ] || fail "Missing $f"; done
+for f in payload/tailscale payload/tailscaled payload/AdGuardHome payload/dnsprobe payload/lego recipient.txt; do [ -s "$SRC/$f" ] || fail "Missing $f"; done
 (cd "$SRC/payload" && sha256sum -c SHA256SUMS) || fail "Payload checksum"
 grep -Eq '^age1pq1[0-9a-z]+$' "$SRC/recipient.txt" || fail "Public recipient required"
 for p in "$D" "$TSROOT" "$AG" "$AB" "$S2S" /data/g5tc-manager; do [ ! -L "$p" ] || fail "Unexpected symlink $p"; done
@@ -92,19 +92,14 @@ mkdir -p "$AG" "$AB"; chmod 700 "$AG" "$AB"
 put "$SRC/payload/AdGuardHome" "$AG/AdGuardHome" 700
 put "$SRC/payload/dnsprobe" "$AB/dnsprobe" 700
 put "$SRC/legacy/adblock.sh" "$AB/adblock.sh" 700
-# Input is a separately prepared fresh-house configuration, not a House 2 copy.
-# Requires explicit target addresses and independent credentials.
+V6=$(ip -6 addr show dev br-lan | awk '$1=="inet6"&&$2~/^fe80:/{sub(/\/.*/,"",$2);print $2;exit}')
+[ -n "$V6" ] || fail "No LAN link-local IPv6"
 if [ ! -e "$AG/AdGuardHome.yaml" ]; then
-    grep -Fq "$GW" "$SRC/payload/AdGuardHome.yaml" || fail "AdGuard config lacks target LAN IP"
-    if grep -Fq "$( [ "$HOUSE" = 1 ] && echo 192.168.254. || echo 192.168.8. )" "$SRC/payload/AdGuardHome.yaml"; then fail "Other-house address in AdGuard configuration"; fi
-    put "$SRC/payload/AdGuardHome.yaml" "$AG/AdGuardHome.yaml" 600
+    sh "$SRC/adguard-first-run.sh" "$GW" "$V6"
 fi
-if [ ! -e "$AB/ipv6" ]; then
-    V6=$(ip -6 addr show dev br-lan | awk '$1=="inet6"&&$2~/^fe80:/{sub(/\/.*/,"",$2);print $2;exit}')
-    [ -n "$V6" ] || fail "No LAN link-local IPv6"
-    grep -Fq "$V6" "$AG/AdGuardHome.yaml" || fail "AdGuard config lacks this router's IPv6"
-    printf '%s\n' "$V6" > "$AB/ipv6"
-fi
+grep -Fq "$GW" "$AG/AdGuardHome.yaml" && grep -Fq "$V6" "$AG/AdGuardHome.yaml" || fail "AdGuard config not bound to target addresses; inspect locally"
+if [ ! -e "$AB/ipv6" ]; then printf '%s\n' "$V6" > "$AB/ipv6"; fi
+[ "$(cat "$AB/ipv6")" = "$V6" ] || fail "IPv6 binding differs"
 if [ ! -e "$AB/site" ]; then "$AB/adblock.sh" install "$HOUSE"; fi
 [ "$(cat "$AB/site")" = "$HOUSE" ] || fail "Adblock site mismatch"
 for svc in g5tc-adguard g5tc-adblock; do
@@ -143,11 +138,18 @@ if [ -n "$HOST" ]; then
     IFS= read -r OK; [ "$OK" = y ] || fail "VIP not confirmed"
     [ "$(uci -q get dhcp.lan_dns || :)" = dnsmasq ] || fail "Expected lan_dns UCI section missing"
     if [ ! -f "$D/web-host" ]; then
-        [ -s "$SRC/private/web-cert.pem" ] && [ -s "$SRC/private/web-key.pem" ] || fail "Independent initial HTTPS pair missing"
         arping -D -I br-lan -c 3 -w 5 "$VIP" || fail "VIP already in use"
-        put "$SRC/private/web-cert.pem" /data/g5tc-manager/web-cert.pem 600
-        put "$SRC/private/web-key.pem" /data/g5tc-manager/web-key.pem 600
-        "$HM" web-config "$HOST" standard-https
+        mkdir -p /data/g5tc-manager/acme; chmod 700 /data/g5tc-manager/acme
+        put "$SRC/payload/lego" /data/g5tc-manager/acme/lego 700
+        if [ -s /data/g5tc-manager/web-cert.pem ] && [ -s /data/g5tc-manager/web-key.pem ]; then
+            "$HM" web-config "$HOST" standard-https
+        elif [ -s "$SRC/private/web-cert.pem" ] && [ -s "$SRC/private/web-key.pem" ]; then
+            put "$SRC/private/web-cert.pem" /data/g5tc-manager/web-cert.pem 600
+            put "$SRC/private/web-key.pem" /data/g5tc-manager/web-key.pem 600
+            "$HM" web-config "$HOST" standard-https
+        else
+            sh "$SRC/web-bootstrap.sh" "$HOST"
+        fi
         printf '%s\n' "$HOST" > "$D/web-host"
         printf '%s\n' "$VIP" > "$D/web-vip"
     fi
@@ -173,15 +175,27 @@ if [ -n "$HOST" ]; then
     fi
     echo "Verify the portal resolves to $VIP on filtered AND unfiltered clients; AdGuard rewrite must be configured independently."
     if ! "$HM" web-acme-status | grep -qx 'enabled=true'; then
-        sh "$SRC/manager/web-acme-setup.sh"
+        if ! "$HM" web-acme-status | grep -qx 'configured=true'; then sh "$SRC/manager/web-acme-setup.sh"; fi
         "$HM" web-acme-test
         "$HM" web-acme-enable
     fi
 fi
 say "Boot recovery"
 put "$SRC/legacy/g5tc-boot-recovery.sh" /etc/g5tc-boot-recovery.sh 700
-put "$SRC/legacy/g5tc-recovery" /etc/init.d/g5tc-recovery 755
-/etc/init.d/g5tc-recovery enable
+# rc.local was the successful trigger on this vendor firmware.
+BOOTLINE='/bin/sh /etc/g5tc-boot-recovery.sh --boot </dev/null >/dev/null 2>&1 &'
+if ! grep -Fxq "$BOOTLINE" /etc/rc.local; then
+    if grep -Fq 'g5tc-boot-recovery.sh' /etc/rc.local; then fail "Conflicting recovery hook"; fi
+    [ "$(head -n 1 /etc/rc.local)" = '#!/bin/sh' ] || fail "Unexpected rc.local shebang"
+    [ ! -e "$D/rc.local.before" ] || fail "Existing rc.local rollback copy"
+    cp -p /etc/rc.local "$D/rc.local.before"
+    chmod 600 "$D/rc.local.before"
+    TMP=$(mktemp /etc/.g5tc-rc-local.XXXXXX)
+    awk -v line="$BOOTLINE" 'NR==1 {print; print line; next} {print}' /etc/rc.local > "$TMP"
+    if ! sh -n "$TMP"; then rm -f "$TMP"; fail "rc.local syntax"; fi
+    chmod 755 "$TMP"; chown root:root "$TMP"
+    mv "$TMP" /etc/rc.local
+fi
 say "Encrypted baseline"
 sh "$SRC/backup/install-backup.sh" "$SRC/recipient.txt"
 echo "Export baseline to Windows and verify before enabling cron:"
