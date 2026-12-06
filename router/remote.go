@@ -57,8 +57,13 @@ func remoteRules(p remoteConfig)[]string{
 // Only a dedicated input chain and its port-specific jump are managed.
 // Source and admin authorization are also verified in the HTTP handler.
 func(m *manager)remoteFirewall(p remoteConfig)error{
- if !p.valid(){return errors.New("invalid allowlist")}
  m.management.Lock();defer m.management.Unlock()
+ return m.remoteFirewallLocked(p)
+}
+// Caller must hold management. S2S commands and the periodic reconciler
+// serialize on the same lock, so the hook can be restored before replying.
+func(m *manager)remoteFirewallLocked(p remoteConfig)error{
+ if !p.valid(){return errors.New("invalid allowlist")}
  if e:=checkRemoteHook(m.run);e!=nil{return e}
  out,e:=m.run("iptables","-w","2","-S",remoteChain)
  if e!=nil{if e=m.cmd("iptables","-w","2","-N",remoteChain);e!=nil{return e};out=""}
@@ -87,6 +92,19 @@ func(m *manager)remoteFirewall(p remoteConfig)error{
  out,e=m.run("iptables","-w","2","-S","G5S2S_IN");lines=rulesOf(out,"G5S2S_IN")
  if e!=nil||len(lines)<4||!strings.HasSuffix(lines[2]," -j "+remoteChain){return errors.New("remote hook verification failed")}
  return nil
+}
+// Restore the current, explicitly authorized Master port immediately after
+// a management script may have rebuilt its INPUT chain, even on script error.
+// Never activate a disabled configuration or mark an absent listener ready.
+func(m *manager)restoreRemoteLocked(){
+ rt:=m.remote
+ if rt==nil{return}
+ p,e:=readRemoteConfig()
+ if e!=nil||!reflect.DeepEqual(p,rt.cfg){rt.ready.Store(false);return}
+ if e=m.remoteFirewallLocked(p);e!=nil{
+  rt.ready.Store(false)
+  log.Printf("Remote Master rule restore after management failed: %v",e)
+ }
 }
 func remoteCommand(args []string)error{
  switch args[0]{

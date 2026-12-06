@@ -41,3 +41,8 @@ Peer refresh runs independently of the DNS health loop; registry read locks are 
 ## Opt-in Master access over Tailscale (0.2.1)
 
 TCP 9445 is a separate, disabled-by-default Master-only TLS listener bound to the exact router Tailscale IPv4 and tailscale0. It accepts only GET /v1/admin/fleet and POST /v1/admin/manage, with an explicit client IPv4 allowlist, original admin token and pinned certificate. LAN 9443 and peer 9444 remain separate. On the router run `g5tc-home-manager remote-admin-config PHONE_TAILSCALE_IPV4` (up to 16 exact client IPs), then `/etc/init.d/g5tc-home-manager restart`. Verify `g5tc-home-manager remote-admin-status`, `netstat -lntp | grep 9445`, `iptables -S G5RM_IN` and the S2S status. Tailnet ACLs must permit the specific administrator device to TCP 9445. No WAN or forwarding changes. The port-specific INPUT hook and dedicated chain are reconciled after firewall reloads. Disable via `g5tc-home-manager remote-admin-disable` and restart. Config removal rejects new requests immediately; in-progress actions may finish. Existing admin token, TLS certificate, DNS and registry are unchanged. Physical VPN test and firewall reload/reboot validation are required. Do not expose this port publicly.
+
+
+## Remote administration reliability (0.2.2)
+
+S2S script actions restore the existing exact Master TCP 9445 allowlist hook immediately under the management lock before returning, including when a script returns an error. Previously the periodic reconciler could leave a gap after a legacy firewall rebuild. The periodic repair remains enabled. No changes to the S2S forwarding policy, certificate, remote allowlist or DNS registrations. Real firewall rebuild and mobile-network tests remain necessary.

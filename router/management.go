@@ -138,8 +138,12 @@ func (m *manager) manage(q manageRequest,allowRemote bool)error{
    args=[]string{"enable"}
   default:return errors.New("unsupported S2S action")
   }
+  // Restore dedicated management hooks before sending the write response.
+  // The legacy script may rebuild G5S2S_IN, including on partial failure.
+  // The management lock is already held; never reacquire it here.
   e:=runManagement(s2sPath,args...)
   if m.cluster!=nil{_ = m.peerFirewall()}
+  m.restoreRemoteLocked()
   return e
  }
  if strings.HasPrefix(q.Action,"manual-"){

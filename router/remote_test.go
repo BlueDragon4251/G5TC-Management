@@ -33,3 +33,41 @@ func TestRemoteAuthorization(t *testing.T){
   w:=httptest.NewRecorder();m.handleRemote(p,w,r);if w.Code!=x.code{t.Fatal(x,w.Code,w.Body.String())}
  }
 }
+
+
+func TestRemoteRestoreAfterS2SChainRebuild(t *testing.T){
+ p:=remoteConfig{LocalIP:"100.64.1.1",Allowed:[]string{"100.64.1.2"}}
+ hook:=false;insertions:=0
+ jump:=append([]string{"-w","2","-I","G5S2S_IN","3"},remoteJump()...)
+ check:=append([]string{"-w","2","-C","G5S2S_IN"},remoteJump()...)
+ run:=func(name string,args ...string)(string,error){
+  if name!="iptables"{t.Fatalf("unexpected command: %s",name)}
+  got:=strings.Join(args," ")
+  switch got{
+  case "-w 2 -S INPUT":
+   return "-P INPUT DROP\n-A INPUT -j G5S2S_IN\n",nil
+  case "-w 2 -S G5RM_IN":
+   return "-N G5RM_IN\n"+strings.Join(remoteRules(p),"\n")+"\n",nil
+  case "-w 2 -S G5S2S_IN":
+   text:="-N G5S2S_IN\n-A G5S2S_IN ! -i tailscale0 -j RETURN\n-A G5S2S_IN -m conntrack --ctstate INVALID -j DROP\n"
+   if hook{text+="-A G5S2S_IN -i tailscale0 -p tcp -m tcp --dport 9445 -j G5RM_IN\n"}
+   return text+"-A G5S2S_IN -j DROP\n",nil
+  case strings.Join(jump," "):
+   hook=true;insertions++;return "",nil
+  case strings.Join(check," "):
+   if hook{return "",nil}
+   return "",errors.New("missing rule")
+  default:t.Fatalf("unexpected firewall mutation: %s",got)
+  }
+  return "",errors.New("unreachable")
+ }
+ m:=&manager{run:run}
+ // Real S2S operations already hold this mutex.
+ m.management.Lock()
+ if e:=m.remoteFirewallLocked(p);e!=nil{m.management.Unlock();t.Fatal(e)}
+ m.management.Unlock()
+ if !hook||insertions!=1{t.Fatal("missing immediate restore")}
+ if e:=m.remoteFirewall(p);e!=nil||insertions!=1{t.Fatal("reconciler rewrote stable hook",e)}
+ hook=false // Simulated second script reload.
+ if e:=m.remoteFirewall(p);e!=nil||insertions!=2{t.Fatal("missing recovery",e)}
+}
