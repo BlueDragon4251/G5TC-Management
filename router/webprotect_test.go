@@ -1,12 +1,22 @@
 package main
 import(
  "bytes"
+ "crypto/tls"
+ "io"
  "image/png"
  "net/http"
  "net/http/httptest"
  "strings"
  "testing"
 )
+// Simulate the origin-form request actually received by a TLS HTTP server.
+// httptest's absolute target leaves URL.IsAbs set, unlike browser traffic.
+func webTestRequest(c webConfig,method,path string,body io.Reader)*http.Request{
+ r:=httptest.NewRequest(method,path,body)
+ r.Host=c.Hostname+":"+webPort
+ r.TLS=&tls.ConnectionState{}
+ return r
+}
 func TestWebHostname(t *testing.T){
  for _,h:=range []string{"protect.example.com","homeprotect.home.arpa"}{if !validWebHostname(h){t.Fatal(h)}}
  for _,h:=range []string{"localhost","127.0.0.1","https://protect.example.com","protect.example.com:9446","protect.example.com.","-x.example.com","protect..example.com","PROTECT.example.com"}{if validWebHostname(h){t.Fatal("accepted",h)}}
@@ -21,7 +31,7 @@ func TestWebSelfOnlyAndCookie(t *testing.T){
   jsonOut(w,200,map[string]any{"House":"2","Registered":true,"Authorized":true})
  }))
  req:=func(method,path string)*http.Request{
-  r:=httptest.NewRequest(method,webURL(c)+path,strings.NewReader("{}"))
+  r:=webTestRequest(c,method,path,strings.NewReader("{}"))
   r.Header.Set("X-Home-Protect-Web","1")
   r.Header.Set("Sec-Fetch-Site","same-origin")
   if method=="POST"{r.Header.Set("Origin",webURL(c));r.Header.Set("Content-Type","application/json")}
@@ -52,7 +62,7 @@ func TestWebLANAndDHCPRequired(t *testing.T){
   {false,true,true,403},{true,false,true,403},{true,true,false,503},
  }{
   h:=newWebHandler(c,func(*http.Request)bool{return x.local},func(*http.Request)bool{return x.verified},func()bool{return x.enabled},http.HandlerFunc(func(http.ResponseWriter,*http.Request){t.Fatal("unauthorized request reached native handler")}))
-  r:=httptest.NewRequest("GET",webURL(c)+"/api/self",nil);r.Header.Set("X-Home-Protect-Web","1")
+  r:=webTestRequest(c,"GET","/api/self",nil);r.Header.Set("X-Home-Protect-Web","1")
   w:=httptest.NewRecorder();h.ServeHTTP(w,r)
   if w.Code!=x.code||len(w.Result().Cookies())!=0{t.Fatal(x,w.Code)}
  }
@@ -61,11 +71,13 @@ func TestWebAssetsAndHostIsolation(t *testing.T){
  c:=webConfig{Hostname:"protect.example.com"}
  h:=newWebHandler(c,func(*http.Request)bool{return true},func(*http.Request)bool{return true},func()bool{return true},http.HandlerFunc(func(http.ResponseWriter,*http.Request){t.Fatal("static asset reached native handler")}))
  for _,p:=range []string{"/","/app.js","/style.css","/manifest.webmanifest","/icon-180.png","/icon-192.png","/icon-512.png"}{
-  w:=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET",webURL(c)+p,nil))
+  w:=httptest.NewRecorder();h.ServeHTTP(w,webTestRequest(c,"GET",p,nil))
   if w.Code!=200||w.Body.Len()==0||w.Header().Get("Content-Security-Policy")==""||w.Header().Get("Access-Control-Allow-Origin")!=""{t.Fatal(p,w.Code)}
  }
  for _,n:=range []int{180,192,512}{img,e:=png.Decode(bytes.NewReader(webIcon(n)));if e!=nil||img.Bounds().Dx()!=n||img.Bounds().Dy()!=n{t.Fatal(n,e)}}
- for _,u:=range []string{"https://evil.example:9446/","http://protect.example.com:9446/"}{
-  w:=httptest.NewRecorder();h.ServeHTTP(w,httptest.NewRequest("GET",u,nil));if w.Code!=403{t.Fatal(u,w.Code)}
+ for _,bad:=range []string{"host","no-tls","absolute"}{
+  r:=webTestRequest(c,"GET","/",nil)
+  switch bad{case "host":r.Host="evil.example:9446";case "no-tls":r.TLS=nil;case "absolute":r=httptest.NewRequest("GET",webURL(c)+"/",nil)}
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r);if w.Code!=403{t.Fatal(bad,w.Code)}
  }
 }
