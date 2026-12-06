@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=8
+
+start() {
+    /etc/g5tc-web-firewall.sh
+}
+
+stop() {
+    /etc/g5tc-web-firewall.sh stop
+}
