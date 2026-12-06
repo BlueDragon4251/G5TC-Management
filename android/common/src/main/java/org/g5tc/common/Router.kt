@@ -21,6 +21,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
@@ -74,6 +75,17 @@ class Vault(context: Context) {
         }.generateKey()
     }
     fun fingerprint(site: Site): String? = prefs.getString("pin_" + site.id, null)
+    fun remoteAddress(site:Site):String?=prefs.getString("remote_"+site.id,null)
+    fun setRemoteAddress(site:Site,address:String){
+        val value=address.trim()
+        require(value.isEmpty()||TailnetIPv4.valid(value)){"Eine gültige Tailscale-IPv4-Adresse (100.64.0.0/10) eingeben."}
+        val editor=prefs.edit()
+        if(value.isEmpty())editor.remove("remote_"+site.id) else editor.putString("remote_"+site.id,value)
+        check(editor.commit()){"Speichern fehlgeschlagen."}
+    }
+    fun learnRemoteAddress(site:Site,address:String){
+        if(TailnetIPv4.valid(address)&&remoteAddress(site)==null)setRemoteAddress(site,address)
+    }
     fun setFingerprint(site: Site, value: String) {
         check(prefs.edit().putString("pin_" + site.id, Hex.pin(value)).commit()) { "Speichern fehlgeschlagen." }
     }
@@ -125,7 +137,17 @@ class Vault(context: Context) {
     }
 }
 
-class RouterApi(private val local: LocalRouter, pin: String, private val token: String) {
+class RouterApi private constructor(
+    private val site:Site, private val network:Network, private val endpoint:String,
+    private val remote:Boolean, pin:String, private val token:String
+) {
+    constructor(local:LocalRouter,pin:String,token:String):this(local.site,local.network,local.site.gateway,false,pin,token)
+    companion object {
+        fun remote(site:Site,network:Network,address:String,pin:String,token:String):RouterApi {
+            require(TailnetIPv4.valid(address)){"Ungültige Tailscale-Adresse."}
+            return RouterApi(site,network,address,true,pin,token)
+        }
+    }
     private val expected = Hex.pin(pin)
     private val tls = SSLContext.getInstance("TLS").apply {
         init(null, arrayOf<X509TrustManager>(object : X509TrustManager {
@@ -139,16 +161,26 @@ class RouterApi(private val local: LocalRouter, pin: String, private val token: 
                 val actual = Hex.encode(MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
                 if (!MessageDigest.isEqual(actual.toByteArray(), expected.toByteArray())) throw CertificateException("Router-Fingerabdruck stimmt nicht.")
                 val ips = leaf.subjectAlternativeNames?.filter { it.size >= 2 && it[0] == 7 }?.map { it[1].toString() }.orEmpty()
-                if (local.site.gateway !in ips) throw CertificateException("Router-IP stimmt nicht.")
+                if (site.gateway !in ips) throw CertificateException("Router-IP stimmt nicht.")
             }
         }), null)
     }
     fun call(path: String, body: JSONObject? = null): JSONObject {
         require(path in setOf("/v1/self", "/v1/self/enroll", "/v1/self/remove", "/v1/self/pause", "/v1/self/resume", "/v1/admin", "/v1/admin/action", "/v1/admin/fleet", "/v1/admin/manage"))
-        // Bind to the actual Wi-Fi Network, not a cellular/VPN route. No redirects.
-        val conn = local.network.openConnection(URL("https://" + local.site.gateway + ":9443" + path), Proxy.NO_PROXY) as HttpsURLConnection
-        conn.sslSocketFactory = tls.socketFactory
-        // Keep standard hostname verification enabled (certificate includes the LAN IP SAN).
+        if(remote)require(path in setOf("/v1/admin/fleet","/v1/admin/manage")){"Fernzugriff nur für Master-Verwaltung."}
+        // Bind to the selected Wi-Fi or VPN network. No redirects or HTTP proxy.
+        val conn=network.openConnection(URL("https://"+endpoint+":"+(if(remote)"9445" else "9443")+path),Proxy.NO_PROXY) as HttpsURLConnection
+        conn.sslSocketFactory=tls.socketFactory
+        if(remote){
+            // The original certificate identifies the LAN IP, not the VPN IP.
+            // Verify the exact requested endpoint and original LAN identity.
+            // The trust manager independently enforces the stored leaf pin.
+            val verifier=HttpsURLConnection.getDefaultHostnameVerifier()
+            conn.hostnameVerifier=HostnameVerifier{host,session->
+                host==endpoint&&verifier.verify(site.gateway,session)
+            }
+        }
+        // LAN connections retain the normal hostname verifier.
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 4000
         conn.readTimeout = when(path){"/v1/admin/manage"->145000;"/v1/admin/fleet"->30000;else->20000}
@@ -170,7 +202,7 @@ class RouterApi(private val local: LocalRouter, pin: String, private val token: 
             val result = input?.bufferedReader()?.use { it.readText() } ?: "{}"
             val json = JSONObject(result)
             if (code !in 200..299) throw IllegalStateException(json.optString("Error", "Router-Fehler " + code))
-            if (json.has("House") && json.getString("House") != local.site.id) throw IllegalStateException("Falscher Standort.")
+            if (json.has("House") && json.getString("House") != site.id) throw IllegalStateException("Falscher Standort.")
             return json
         } finally { conn.disconnect() }
     }

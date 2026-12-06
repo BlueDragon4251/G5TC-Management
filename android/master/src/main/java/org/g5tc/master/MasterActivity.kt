@@ -22,6 +22,7 @@ class MasterActivity:Activity(){
     private lateinit var subtitle:TextView
     private val worker=Executors.newSingleThreadExecutor()
     private var site:Site?=null
+    private var access:MasterRoute?=null
     private var fleet:Map<String,JSONObject> = emptyMap()
     private var error:String?=null
     private var busy=false
@@ -57,7 +58,7 @@ class MasterActivity:Activity(){
         nav=ui.column();ui.add(root,nav,22)
         body=ui.column();ui.add(root,body,16)
         render()
-        ui.add(root,ui.label("BlueIT · G5TC Master 0.4.0",12f,ui.muted),24)
+        ui.add(root,ui.label("BlueIT · G5TC Master 0.5.0",12f,ui.muted),24)
     }
     override fun onSaveInstanceState(outState:Bundle){
         outState.putString("pairingSite",pairingSite);outState.putInt("page",selected)
@@ -131,7 +132,11 @@ class MasterActivity:Activity(){
     }
     private fun render(){
         val local=site
-        subtitle.text=if(local==null)"Kein Heimnetz erkannt" else "Zugang über Haus "+local.id+" · "+local.gateway
+        subtitle.text=when{
+            access?.remote==true->"Tailscale · Haus "+local?.id+" · "+access?.tailnet
+            local!=null->"Lokaler Zugang · Haus "+local.id+" · "+local.gateway
+            else->"Kein verifizierter Router-Zugang"
+        }
         nav.removeAllViews()
         nav.addView(ui.tabs(listOf("Start","Geräte","Netz","Router"),selected){go(it)})
         body.removeAllViews()
@@ -285,6 +290,21 @@ class MasterActivity:Activity(){
         }
         ui.add(body,ui.label("Blacklist und Werbefilter sind unabhängig. IPv4-Site-to-Site; keine automatische Aktivierung und keine Änderung der WAN- oder Mesh-Konfiguration.",12f,ui.muted),14)
     }
+    private fun remoteAddressDialog(s:Site){
+        val input=EditText(this).apply{
+            hint="Tailscale-IPv4 des Routers"
+            setText(vault.remoteAddress(s).orEmpty())
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val d=AlertDialog.Builder(this).setTitle("Tailscale-Zugang · Haus "+s.id)
+            .setMessage("Über SSH verifizierte Tailscale-IP des Routers. Leeres Feld entfernt dieses Fernzugriffsprofil. Zertifikat und Admin-Schlüssel bleiben erhalten.")
+            .setView(input).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            try{vault.setRemoteAddress(s,input.text.toString());d.dismiss();load()}
+            catch(e:Exception){input.error=e.message?:"Ungültige Tailscale-IP"}
+        }}
+        d.show()
+    }
     private fun routers(){
         section("ROUTER-PROFILE / SYSTEM")
         for(s in Sites.all){
@@ -294,6 +314,13 @@ class MasterActivity:Activity(){
             if(online(s.id)&&r!=null){
                 val ts=r.optString("TailscaleIP")
                 ui.add(c,ui.label("Tailscale: "+if(ts.isBlank())"nicht erkannt" else ts,13f,ui.muted),6)
+                val remote=when(r.optString("RemoteAdmin")){
+                    "ready"->"Freigegeben · TCP 9445"
+                    "configured"->"Konfiguriert · Listener noch nicht bereit"
+                    "error"->"Konfigurationsfehler"
+                    else->"Nicht freigegeben"
+                }
+                ui.add(c,ui.label("Fernverwaltung: "+remote,13f,if(r.optString("RemoteAdmin")=="ready")ui.success else ui.muted),3)
                 val uptime=r.optString("Uptime").toDoubleOrNull()
                 if(uptime!=null)ui.add(c,ui.label("Laufzeit: "+(uptime/3600).toLong()+" h",13f,ui.muted),3)
                 ui.add(c,ui.label("Verfügbarer RAM: "+r.optString("MemoryAvailable").ifBlank{"unbekannt"},13f,ui.muted),3)
@@ -303,6 +330,8 @@ class MasterActivity:Activity(){
             addButton(c,"Per QR-Code koppeln",true){pairingSite=s.id;if(!PairingUi.scan(this))pairingSite=null}
             addButton(c,"Zertifikat manuell koppeln"){Ui.fingerprint(this,s,vault){load()}}
             addButton(c,"Admin-Schlüssel hinterlegen"){adminKey(s)}
+            ui.add(c,ui.label("Fernzugriffsprofil: "+(vault.remoteAddress(s)?:"nicht hinterlegt"),13f,ui.muted),10)
+            addButton(c,"Tailscale-Adresse hinterlegen"){remoteAddressDialog(s)}
             if(site==s&&online(s.id)){
                 val pin=vault.fingerprint(s)
                 if(pin!=null)addButton(c,"Kopplungs-QR anzeigen"){PairingUi.show(this,s,pin)}
@@ -310,37 +339,57 @@ class MasterActivity:Activity(){
             ui.add(body,c)
         }
         addButton(body,"Router aktualisieren"){load()}
-        ui.add(body,ui.label("Partnerverwaltung über den privaten Router-Abgleich. Direkter Fernzugriff von außerhalb, Mobilfunk-Schreibfunktionen, WLAN, Backups und WOL folgen separat.",12f,ui.muted),14)
+        ui.add(body,ui.label("Lokaler Zugriff wird bevorzugt. Für Fernzugriff muss das Tailscale-VPN verbunden und dieses Handy auf dem Router freigegeben sein. Mobilfunk-Schreibfunktionen, WLAN, Backups und WOL folgen separat.",12f,ui.muted),14)
+    }
+    private fun readFleet(session:MasterSession):Map<String,JSONObject>{
+        val all=session.api.call("/v1/admin/fleet").getJSONArray("Sites")
+        val values=linkedMapOf<String,JSONObject>()
+        for(i in 0 until all.length()){
+            val r=all.getJSONObject(i);val house=r.getString("House")
+            if(house in listOf("1","2"))values[house]=r
+        }
+        val own=values[session.route.site.id]?:error("Router-Identität fehlt in der Antwort.")
+        require(own.optBoolean("Online")){"Router hat seinen Standort nicht bestätigt."}
+        vault.learnRemoteAddress(session.route.site,own.optString("TailscaleIP"))
+        return values
     }
     private fun load(change:JSONObject?=null){
         if(isDestroyed)return
         if(busy){if(change==null)reload=true;return}
-        val intended=site
+        val intended=access
         busy=true;error=null;render()
         worker.execute{
             var result:Map<String,JSONObject> = emptyMap()
-            var localSite:Site?=null;var failure:String?=null
+            var route:MasterRoute?=null
+            var failure:String?=null
+            val connector=MasterAccess(this,vault)
             try{
-                val local=Sites.local(this);localSite=local.site
-                if(change!=null&&localSite!=intended)throw IllegalStateException("WLAN gewechselt; Aktion abgebrochen.")
-                val pin=vault.fingerprint(local.site)?:throw IllegalStateException("Zertifikat für diesen Standort koppeln.")
-                val token=vault.getSecret("admin_"+local.site.id)?:throw IllegalStateException("Admin-Schlüssel für den lokalen Router hinterlegen.")
-                val api=RouterApi(local,pin,token)
                 if(change!=null){
-                    try{api.call("/v1/admin/manage",change)}
+                    val selected=intended?:error("Zuerst einen Router verifizieren.")
+                    val session=connector.connect(selected)
+                    // Never fail over a write after an ambiguous timeout.
+                    try{session.api.call("/v1/admin/manage",change)}
                     catch(e:Exception){failure=e.message?:"Aktion konnte nicht bestätigt werden."}
+                    try{result=readFleet(session);route=session.route}
+                    catch(e:Exception){if(failure==null)failure=e.message?:"Status nicht bestätigt."}
+                }else{
+                    val candidates=connector.routes(intended)
+                    if(candidates.isEmpty())failure="Mit Heim-WLAN oder Tailscale verbinden. Router-Profil unter Router hinterlegen."
+                    val errors=mutableListOf<String>()
+                    for(candidate in candidates){
+                        try{
+                            val session=connector.connect(candidate)
+                            result=readFleet(session);route=session.route;break
+                        }catch(e:Exception){
+                            errors.add((if(candidate.remote)"Tailscale" else "Lokal")+" · Haus "+candidate.site.id+": "+(e.message?:"Nicht erreichbar"))
+                        }
+                    }
+                    if(route==null&&errors.isNotEmpty())failure=errors.joinToString("\n")
                 }
-                val all=api.call("/v1/admin/fleet").getJSONArray("Sites")
-                val values=linkedMapOf<String,JSONObject>()
-                for(i in 0 until all.length()){
-                    val r=all.getJSONObject(i);val house=r.getString("House")
-                    if(house in listOf("1","2"))values[house]=r
-                }
-                result=values
             }catch(e:Exception){failure=e.message?:"Router nicht erreichbar"}
             runOnUiThread{
                 if(isDestroyed)return@runOnUiThread
-                busy=false;site=localSite;fleet=result;error=failure;render()
+                busy=false;access=route;site=route?.site;fleet=result;error=failure;render()
                 if(reload){reload=false;load()}
             }
         }

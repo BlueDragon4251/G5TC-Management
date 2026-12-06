@@ -9,8 +9,8 @@ android {
         applicationId = "org.g5tc.homeprotect"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
     }
     sourceSets.getByName("main").java.srcDir("../common/src/main/java")
     sourceSets.getByName("main").res.srcDir("../common/src/main/res")

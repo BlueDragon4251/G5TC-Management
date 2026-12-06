@@ -112,7 +112,7 @@ class BlueUi(private val activity:Activity,val dark:Boolean){
             (if(dark)0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
         if(Build.VERSION.SDK_INT>=29){activity.window.isStatusBarContrastEnforced=false;activity.window.isNavigationBarContrastEnforced=false}
         val outer=ScrollView(activity).apply{
-            isFillViewport=true;clipToPadding=false
+            isFillViewport=true;clipToPadding=true
             background=if(dark)GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(bg,color("#08111F"),bg)) else shape(bg,0)
         }
         val inner=column().apply{setPadding(dp(20),dp(20),dp(20),dp(20))}
@@ -120,8 +120,8 @@ class BlueUi(private val activity:Activity,val dark:Boolean){
         outer.setOnApplyWindowInsetsListener{_,insets->
             if(Build.VERSION.SDK_INT>=30){
                 val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                inner.setPadding(dp(20)+bars.left,dp(20)+bars.top,dp(20)+bars.right,dp(20)+bars.bottom)
-            }else inner.setPadding(dp(20)+insets.systemWindowInsetLeft,dp(20)+insets.systemWindowInsetTop,dp(20)+insets.systemWindowInsetRight,dp(20)+insets.systemWindowInsetBottom)
+                outer.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+            }else outer.setPadding(insets.systemWindowInsetLeft,insets.systemWindowInsetTop,insets.systemWindowInsetRight,insets.systemWindowInsetBottom)
             insets
         }
         activity.setContentView(outer);outer.requestApplyInsets()

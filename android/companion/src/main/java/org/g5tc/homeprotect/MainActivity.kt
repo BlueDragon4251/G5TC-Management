@@ -108,7 +108,7 @@ class MainActivity : Activity() {
         }
         listOf(scanQr,trust,refresh).forEach { appearance.add(root,it,8) }
         appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
-        appearance.add(root,appearance.label("BlueIT · Home Protect 0.5.0",12f,appearance.muted),12)
+        appearance.add(root,appearance.label("BlueIT · Home Protect 0.5.1",12f,appearance.muted),12)
         render()
     }
     private fun chooseAppearance(){
