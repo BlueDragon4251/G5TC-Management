@@ -22,6 +22,7 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private var running = false
     private var busy = false
+    private var refreshing = false
     private var current: Site? = null
     private var snapshot: JSONObject? = null
     private var pauseEnd = 0L
@@ -46,7 +47,7 @@ class MainActivity : Activity() {
                 val left=((pauseEnd-SystemClock.elapsedRealtime()+999)/1000).coerceAtLeast(0)
                 countdown.text=if(left>0) "%02d:%02d".format(left/60,left%60) else "Schutz wird erneut geprüft…"
             }
-            if (!busy && SystemClock.elapsedRealtime()-lastFetch>6000) request()
+            if (!busy && !refreshing && SystemClock.elapsedRealtime()-lastFetch>6000) request()
             ui.postDelayed(this,1000)
         }
     }
@@ -108,7 +109,7 @@ class MainActivity : Activity() {
         }
         listOf(scanQr,trust,refresh).forEach { appearance.add(root,it,8) }
         appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
-        appearance.add(root,appearance.label("BlueIT · Home Protect 0.5.1",12f,appearance.muted),12)
+        appearance.add(root,appearance.label("BlueIT · Home Protect 0.5.2",12f,appearance.muted),12)
         render()
     }
     private fun chooseAppearance(){
@@ -144,9 +145,10 @@ class MainActivity : Activity() {
             .setItems(arrayOf("1 Minute","5 Minuten","15 Minuten","30 Minuten")){_,i->request("pause",seconds[i])}.show()
     }
     private fun request(action: String?=null, seconds: Int=0){
-        if(busy||isDestroyed)return
+        if(isDestroyed||busy||(action==null&&refreshing))return
         val intended=current
-        busy=true;lastFetch=SystemClock.elapsedRealtime();render()
+        if(action==null)refreshing=true else{busy=true;render()}
+        lastFetch=SystemClock.elapsedRealtime()
         worker.execute {
             var site:Site?=null
             var data:JSONObject?=null
@@ -162,7 +164,8 @@ class MainActivity : Activity() {
             } catch(e:Exception){failure=e.message?:"Router nicht erreichbar"}
             runOnUiThread {
                 if(isDestroyed)return@runOnUiThread
-                current=site;snapshot=data;busy=false
+                current=site;snapshot=data
+                if(action==null)refreshing=false else busy=false
                 pauseEnd=SystemClock.elapsedRealtime()+1000L*(data?.optInt("Remaining",0)?:0)
                 lastError=failure
                 peerWarning=warning
@@ -170,14 +173,15 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun setText(view:TextView,value:String){if(view.text.toString()!=value)view.text=value}
     private fun render(){
         val error=lastError
         val s=snapshot
         val state=s?.optString("State")?:"unknown"
         val enrolled=s?.optBoolean("Registered")==true
         val permitted=s?.optBoolean("Authorized")==true && s.optBoolean("Legacy")==false && state!="sync_pending"
-        siteText.text=current?.let{"Haus "+it.id+" · "+it.gateway} ?: "Kein unterstütztes Heimnetz erkannt"
-        stateText.text=when{
+        setText(siteText,current?.let{"Haus "+it.id+" · "+it.gateway} ?: "Kein unterstütztes Heimnetz erkannt")
+        setText(stateText,when{
             error!=null->"Nicht verbunden"
             s?.optBoolean("Legacy")==true->"Bereits manuell verwaltet"
             state=="sync_pending"->"Standortabgleich ausstehend"
@@ -188,8 +192,8 @@ class MainActivity : Activity() {
             state=="pending"->"Schutz wird aktiviert"
             state=="off"->"Werbeblocker aus"
             else->"Verbindung prüfen"
-        }
-        detail.text=error ?: when{
+        })
+        setText(detail,error ?: when{
             s?.optBoolean("Legacy")==true->"Das Gerät steht schon in der alten Adblock-Liste. Entferne den alten Eintrag vor der Selbstregistrierung."
             state=="sync_pending"->"Die gemeinsame Registrierung konnte noch nicht überprüft werden. Verbinde dich erneut, sobald beide Router erreichbar sind."
             s?.optBoolean("Authorized")==false->"Dieses Gerät ist bereits mit einem anderen App-Schlüssel gekoppelt. Administrator kann die alte Registrierung entfernen."
@@ -198,13 +202,13 @@ class MainActivity : Activity() {
             state=="fallback"->"Der originale DNS bleibt verfügbar. Die Registrierung bleibt gespeichert."
             state=="pending"->"Der Router übernimmt die Änderung beim nächsten erfolgreichen Gesundheitscheck."
             else->"Standardmäßig ungefiltert. Du entscheidest selbst."
-        }
-        roamingText.text=when {
+        })
+        setText(roamingText,when {
             peerWarning->"Partner-Zertifikat weicht ab. Keine automatische Vertrauensänderung."
             s?.optString("Sync")=="connected"->"Gemeinsamer Schutz · beide Häuser verbunden"
             s?.optString("Sync")=="offline"->"Partnerabgleich offline · lokaler Schutz bleibt möglich"
             else->"Lokaler Schutz · zweiter Router noch nicht verbunden"
-        }
+        })
         stateText.setTextColor(when {
             error!=null || s?.optBoolean("Authorized")==false || state=="fallback" || state=="paused" -> appearance.warning
             state=="active" -> appearance.success

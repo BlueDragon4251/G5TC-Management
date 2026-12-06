@@ -138,6 +138,8 @@ class Vault(context: Context) {
     }
 }
 
+class RouterHttpException(val status:Int,message:String):IllegalStateException(message)
+
 class RouterApi private constructor(
     private val site:Site, private val network:Network, private val endpoint:String,
     private val remote:Boolean, pin:String, private val token:String
@@ -183,8 +185,8 @@ class RouterApi private constructor(
         }
         // LAN connections retain the normal hostname verifier.
         conn.instanceFollowRedirects = false
-        conn.connectTimeout = 4000
-        conn.readTimeout = when(path){"/v1/admin/manage"->145000;"/v1/admin/fleet"->30000;else->20000}
+        conn.connectTimeout = if(remote)15000 else 4000
+        conn.readTimeout = when(path){"/v1/admin/manage"->145000;"/v1/admin/fleet"->if(remote)45000 else 30000;else->20000}
         conn.useCaches = false
         conn.setRequestProperty("X-Home-Protect", "1")
         conn.setRequestProperty("Authorization", "Bearer " + token)
@@ -202,7 +204,7 @@ class RouterApi private constructor(
             val input = if (code in 200..299) conn.inputStream else conn.errorStream
             val result = input?.bufferedReader()?.use { it.readText() } ?: "{}"
             val json = JSONObject(result)
-            if (code !in 200..299) throw IllegalStateException(json.optString("Error", "Router-Fehler " + code))
+            if (code !in 200..299) throw RouterHttpException(code,json.optString("Error", "Router-Fehler " + code))
             if (json.has("House") && json.getString("House") != site.id) throw IllegalStateException("Falscher Standort.")
             return json
         } finally { conn.disconnect() }

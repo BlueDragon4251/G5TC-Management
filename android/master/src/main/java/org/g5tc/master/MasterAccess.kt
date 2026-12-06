@@ -13,6 +13,9 @@ data class MasterSession(val route:MasterRoute,val api:RouterApi)
 
 /** Route credentials only to a previously pinned local or VPN endpoint. */
 class MasterAccess(private val context:Context,private val vault:Vault){
+    private data class Cached(val route:MasterRoute,val network:Network,val pin:String,val token:String,val api:RouterApi)
+    private var cached:Cached?=null
+    fun invalidate(){cached=null}
     private fun credentials(s:Site):Pair<String,String>{
         val pin=vault.fingerprint(s)?:error("Zertifikat für Haus "+s.id+" koppeln.")
         val token=vault.getSecret("admin_"+s.id)?:error("Admin-Schlüssel für Haus "+s.id+" hinterlegen.")
@@ -42,14 +45,22 @@ class MasterAccess(private val context:Context,private val vault:Vault){
     fun connect(route:MasterRoute):MasterSession{
         val (pin,token)=credentials(route.site)
         val remote=route.tailnet
-        val api=if(remote==null){
+        val network=if(remote==null){
             val local=Sites.local(context)
             require(local.site==route.site){"WLAN-Standort gewechselt. Status aktualisieren."}
-            RouterApi(local,pin,token)
+            local.network
         }else{
             require(vault.remoteAddress(route.site)==remote){"Tailscale-Adresse geändert. Status aktualisieren."}
-            RouterApi.remote(route.site,vpnFor(remote),remote,pin,token)
+            vpnFor(remote)
         }
+        // Reuse the TLS context while revalidating the current route and
+        // credentials for each request. Never reuse it for another profile.
+        val old=cached
+        if(old!=null&&old.route==route&&old.network==network&&old.pin==pin&&old.token==token)
+            return MasterSession(route,old.api)
+        val api=if(remote==null)RouterApi(LocalRouter(route.site,network),pin,token)
+            else RouterApi.remote(route.site,network,remote,pin,token)
+        cached=Cached(route,network,pin,token,api)
         return MasterSession(route,api)
     }
 }

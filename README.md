@@ -34,3 +34,7 @@ Home Protect 0.5.0 preserves the old local registration token as one shared devi
 ## Private remote administration
 
 Home Manager 0.2.1 adds an opt-in, allowlisted, Master-only Tailscale HTTPS listener on TCP 9445. G5TC Master 0.5.0 prefers local access, supports the private VPN route, and keeps existing pinned certificate and admin credentials. No automatic mutation retry over another route. Home Protect 0.5.1 stays LAN-only. Both apps keep scrollable content above system navigation bars. See router/README.md for deployment and verification. Real-device VPN and firewall restart validation remain required.
+
+## Responsive refresh and remote reliability
+
+Home Manager 0.2.2 restores the exact remote-admin firewall hook immediately after a legacy S2S script operation. Master 0.5.1 separates background reads and mutations, keeps the last authenticated snapshot visibly stale on failures, updates volatile labels in place, and rebuilds tab controls only when their visible structure changes. Remote connect timeout is 15s; read-only fleet requests may retry once on transient network failures, never TLS/auth errors. Writes are never automatically repeated; after an ambiguous blacklist response the app reads the actual target state. Home Protect 0.5.2 no longer disables its controls during periodic reads. Existing credentials, signing and security rules are unchanged. Test actual mobile network behavior and GUI responsiveness on hardware.
