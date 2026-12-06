@@ -146,7 +146,7 @@ func(m *manager)handleRemote(p remoteConfig,w http.ResponseWriter,r *http.Reques
  w.Header().Set("X-Content-Type-Options","nosniff")
  host,_,e:=net.SplitHostPort(r.RemoteAddr)
  if e!=nil||!p.allows(host)||r.Header.Get("Origin")!=""||r.Header.Get("X-Home-Protect")!="1"{problem(w,403,"authorized Tailscale client required");return}
- if !((r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET")||(r.URL.Path=="/v1/admin/manage"&&r.Method=="POST")){problem(w,404,"remote Master endpoint not found");return}
+ if !((r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET")||((r.URL.Path=="/v1/admin/manage"||r.URL.Path=="/v1/admin/dns/read"||r.URL.Path=="/v1/admin/dns/write")&&r.Method=="POST")){problem(w,404,"remote Master endpoint not found");return}
  m.adminHandler(w,r,bearer(r))
 }
 func(m *manager)serveRemote(){

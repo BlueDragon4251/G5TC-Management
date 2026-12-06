@@ -32,8 +32,8 @@ type peerConfig struct { LocalIP string; PeerIP string; PeerPin string; SharedKe
 type roamRecord struct { Bindings map[string]string; PauseUntil int64 }
 type registry map[string]roamRecord
 type roamRequest struct { House string; MAC string; Hash string; Action string; Seconds int; ID string }
-type peerRequest struct { Op string; Change roamRequest; Manage manageRequest }
-type peerReply struct { Registry registry; Router *routerView; Error string }
+type peerRequest struct { Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
+type peerReply struct { Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
 type cluster struct {
  mu sync.Mutex
  opMu sync.Mutex
@@ -285,7 +285,7 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
   jsonOut(w,403,peerReply{Error:"peer authentication failed"});return
  }
  var q peerRequest
- if e=readJSON(w,r,&q,4096);e!=nil{jsonOut(w,400,peerReply{Error:"invalid peer request"});return}
+ if e=readJSON(w,r,&q,dnsRequestLimit);e!=nil{jsonOut(w,400,peerReply{Error:"invalid peer request"});return}
  c.markPeer()
  switch q.Op{
  case "registry":
@@ -296,6 +296,11 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
   jsonOut(w,200,peerReply{Registry:reg})
  case "fleet":
   v:=m.localRouter();jsonOut(w,200,peerReply{Router:&v})
+ case "dns-read","dns-write":
+  if q.DNS==nil||q.DNS.House!=m.c.House{jsonOut(w,400,peerReply{Error:"wrong DNS target"});return}
+  result,e:=m.dnsOperation(*q.DNS,q.Op=="dns-write",false)
+  if e!=nil{jsonOut(w,409,peerReply{Error:e.Error()});return}
+  jsonOut(w,200,peerReply{DNS:&result})
  case "manage":
   // A paired router is a trusted administrative peer. Never proxy recursively.
   if q.Manage.House!=m.c.House{jsonOut(w,403,peerReply{Error:"wrong target site"});return}

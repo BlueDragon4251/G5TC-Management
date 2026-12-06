@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.2.2"
+ version = "0.3.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -66,6 +66,7 @@ type manager struct {
  remote *remoteRuntime
  seen map[string]time.Time
  management sync.Mutex
+ dnsMu sync.Mutex
 }
 func runCommand(name string,args ...string)(string,error){
  ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second);defer cancel()
@@ -355,6 +356,12 @@ func (m *manager) adminHandler(w http.ResponseWriter,r *http.Request,token strin
    m.mu.Lock();v:=m.adminSnapshotLocked();m.mu.Unlock();jsonOut(w,200,v);return
   case r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET":
    jsonOut(w,200,m.fleet());return
+  case (r.URL.Path=="/v1/admin/dns/read"||r.URL.Path=="/v1/admin/dns/write")&&r.Method=="POST":
+   var q dnsRequest
+   if e:=readJSON(w,r,&q,dnsRequestLimit);e!=nil{problem(w,400,"invalid DNS request");return}
+   result,e:=m.dnsOperation(q,r.URL.Path=="/v1/admin/dns/write",true)
+   if e!=nil{problem(w,409,e.Error());return}
+   jsonOut(w,200,result);return
   case r.URL.Path=="/v1/admin/manage"&&r.Method=="POST":
    var q manageRequest
    if e:=readJSON(w,r,&q,2048);e!=nil{problem(w,400,"invalid management request");return}
@@ -420,6 +427,9 @@ func serve(c config)error{
 }
 func main(){
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
+ if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"adguard-"){
+  if e:=adguardCommand(os.Args[1:]);e!=nil{log.Fatal(e)};return
+ }
  if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"remote-admin-"){
   if e:=remoteCommand(os.Args[1:]);e!=nil{log.Fatal(e)};return
  }
