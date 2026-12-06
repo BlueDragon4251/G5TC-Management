@@ -86,7 +86,7 @@ class MasterActivity:Activity(){
         ui.add(root,syncStatus,8)
         body=ui.column();ui.add(root,body,8)
         render(force=true)
-        ui.add(root,ui.label("BlueIT · G5TC Master 0.6.0",12f,ui.muted),24)
+        ui.add(root,ui.label("BlueIT · G5TC Master 0.6.1",12f,ui.muted),24)
     }
     override fun onSaveInstanceState(outState:Bundle){
         outState.putString("pairingSite",pairingSite);outState.putInt("page",selected)

@@ -226,7 +226,7 @@ class DnsActivity:Activity(){
         val globally=data.optBoolean("FilteringEnabled")
         ui.add(body,ui.label(if(globally)"AdGuard-Filterung eingeschaltet" else "AdGuard-Filterung ausgeschaltet",15f,if(globally)ui.success else ui.warning,true),12)
         val catalog=data.optJSONArray("Catalog")
-        button(body,"Filterliste hinzufügen",primary=true,mutation=true,enabled=catalog!=null&&catalog.length()>0){
+        button(body,"Aus Filterkatalog hinzufügen",primary=true,mutation=true,enabled=catalog!=null&&catalog.length()>0){
             val choices=(0 until (catalog?.length()?:0)).mapNotNull{catalog?.optJSONObject(it)}
             AlertDialog.Builder(this).setTitle("Geprüfter Filterkatalog")
                 .setItems(choices.map{it.optString("Name")}.toTypedArray()){_,i->
@@ -236,6 +236,7 @@ class DnsActivity:Activity(){
                     }
                 }.setNegativeButton("Abbrechen",null).show()
         }
+        button(body,"Eigene Filter-URL hinzufügen",primary=true,mutation=true){customFilterDialog()}
         val list=data.optJSONArray("Filters")
         for(allow in listOf(false,true)){
             ui.add(body,ui.brand(if(allow)"AUSNAHMELISTEN" else "BLOCKLISTEN"),18)
@@ -270,6 +271,34 @@ class DnsActivity:Activity(){
                 }
             }
         }
+    }
+    private fun customFilterDialog(){
+        val box=ui.column()
+        val name=EditText(this).apply{
+            hint="Name der Liste";setSingleLine(true);filters=arrayOf(android.text.InputFilter.LengthFilter(120))
+        }
+        val url=EditText(this).apply{
+            hint="https://raw.githubusercontent.com/…"
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true);filters=arrayOf(android.text.InputFilter.LengthFilter(2048))
+        }
+        val allow=CheckBox(this).apply{text="Ausnahmeliste statt Blockliste"}
+        ui.add(box,ui.label("Öffentliche GitHub-, GitLab-, Codeberg-Raw- oder jsDelivr-URL. GitHub-Dateilinks werden automatisch umgewandelt.",13f,ui.muted),4)
+        ui.add(box,name,12);ui.add(box,url,10);ui.add(box,allow,8)
+        box.setPadding(ui.dp(20),ui.dp(4),ui.dp(20),ui.dp(4))
+        val d=AlertDialog.Builder(this).setTitle("Eigene Filterliste").setView(box)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Weiter",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val n=name.text.toString().trim();val u=url.text.toString().trim()
+            if(n.isBlank()){name.error="Name eingeben";return@setOnClickListener}
+            if(!u.startsWith("https://")){url.error="Öffentliche HTTPS-URL eingeben";return@setOnClickListener}
+            val isAllow=allow.isChecked
+            d.dismiss()
+            confirm("Filterliste hinzufügen?",n+"\n"+u+"\n"+(if(isAllow)"Ausnahmeliste" else "Blockliste")+" · Haus "+target){
+                mutate(JSONObject().put("Action","filter-custom-add").put("FilterName",n).put("FilterURL",u).put("Allowlist",isAllow))
+            }
+        }}
+        d.show()
     }
     private fun rules(){
         val data=snapshot

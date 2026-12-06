@@ -40,6 +40,8 @@ type dnsRequest struct {
  Allowlist bool
  Enabled *bool
  Catalog string
+ FilterURL string
+ FilterName string
  Revision string
  Rules []string
  Domain string
@@ -189,6 +191,7 @@ func domainRule(s string,allow bool)(string,error){
 }
 func validateDNS(q dnsRequest,write bool)error{
  if !validHouse(q.House){return errors.New("Ungültiger Standort")}
+ if (q.FilterURL!=""||q.FilterName!="")&&(!write||q.Action!="filter-custom-add"){return errors.New("Unerwartete Filterquelle")}
  if !write{
   if q.Action!=""||q.FilterID!=0||q.Allowlist||q.Enabled!=nil||q.Catalog!=""||q.Revision!=""||q.Rules!=nil||q.Domain!=""{return errors.New("Ungültige Leseparameter")}
   switch q.View{
@@ -212,6 +215,9 @@ func validateDNS(q dnsRequest,write bool)error{
   if !noFilter||!noRule{return errors.New("Ungültige Kataloganfrage")}
   for _,c:=range approvedCatalog{if c.Key==q.Catalog{return nil}}
   return errors.New("Nur freigegebene Filterkataloge")
+ case "filter-custom-add":
+  if q.FilterID!=0||q.Enabled!=nil||q.Catalog!=""||!noRule{return errors.New("Ungültige Filterquelle")}
+  _,_,e:=customFilterSource(q.FilterURL,q.FilterName);return e
  case "filter-refresh":
   if q.FilterID!=0||q.Enabled!=nil||q.Catalog!=""||!noRule{return errors.New("Ungültige Aktualisierung")}
  case "rules-save":
@@ -319,6 +325,11 @@ func(a *aghClient)write(ctx context.Context,q dnsRequest)error{
    return a.call(ctx,"POST","/filtering/add_url",nil,map[string]any{"url":c.URL,"name":c.Name,"whitelist":false},nil)
   }
   return errors.New("Filterkatalog nicht freigegeben")
+ case "filter-custom-add":
+  source,name,e:=customFilterSource(q.FilterURL,q.FilterName);if e!=nil{return e}
+  group:=f.Filters;if q.Allowlist{group=f.Whitelist}
+  for _,entry:=range group{if entry.URL==source{return nil}}
+  return a.call(ctx,"POST","/filtering/add_url",nil,map[string]any{"url":source,"name":name,"whitelist":q.Allowlist},nil)
  case "filter-refresh":
   return a.call(ctx,"POST","/filtering/refresh",nil,map[string]any{"whitelist":q.Allowlist,"force":false},nil)
  case "rules-save","domain-allow","domain-block":
