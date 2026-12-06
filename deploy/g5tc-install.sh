@@ -59,6 +59,8 @@ wait_listener() {
     done
     fail "Listener not ready: $1"
 }
+printf "Confirm tailnet policy restricts management access to your authorized devices [y/N]: "
+IFS= read -r OK; [ "$OK" = y ] || fail "Tailnet policy not confirmed"
 say "Tailscale (new identity)"
 mkdir -p "$TSROOT" /data/tailscale/state
 chmod 700 /data/tailscale/state "$TSROOT"
@@ -73,11 +75,12 @@ i=0; while [ ! -S "$SOCK" ] && [ "$i" -lt 20 ]; do i=$((i+1)); sleep 1; done
 say "Paused S2S firewall"
 mkdir -p "$S2S"; chmod 700 "$S2S"
 put "$SRC/legacy/s2s.sh" "$S2S/s2s.sh" 700
-if [ ! -e "$S2S/site" ]; then "$S2S/s2s.sh" install "$LEGACY"; fi
-[ "$(cat "$S2S/site")" = "$LEGACY" ] && [ "$(cat "$S2S/mode")" = 0 ] || fail "Unexpected S2S site/mode"
-"$S2S/s2s.sh" install "$LEGACY" | grep -qx 'hooks=first' || fail "S2S hooks"
-printf '%s\n' "Tailnet policy must restrict management ports to your own authorized devices."
-if ! "$TS" --socket="$SOCK" ip -4 >/dev/null 2>&1; then
+if [ -e "$S2S/site" ]; then
+    [ "$(cat "$S2S/site")" = "$LEGACY" ] && [ "$(cat "$S2S/mode")" = 0 ] || fail "Unexpected S2S site/mode"
+fi
+"$S2S/s2s.sh" install "$LEGACY" > "$D/s2s-install.log"
+grep -qx 'hooks=first' "$D/s2s-install.log" || fail "S2S hooks"
+if [ -z "$("$TS" --socket="$SOCK" ip -4 2>/dev/null || :)" ]; then
     "$TS" --socket="$SOCK" up --hostname="zte-g5tc-house$HOUSE" --accept-dns=false --accept-routes=false --netfilter-mode=off --advertise-routes= --advertise-exit-node=false
 fi
 TIP=$("$TS" --socket="$SOCK" ip -4)
