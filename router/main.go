@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.2.0"
+ version = "0.2.1"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -63,6 +63,7 @@ type manager struct {
  path string
  adminHash string
  cluster *cluster
+ remote *remoteRuntime
  seen map[string]time.Time
  management sync.Mutex
 }
@@ -322,26 +323,7 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
  if r.Method!="GET"&&r.Method!="POST"{problem(w,405,"method");return}
  l,e:=m.peer(r);if e!=nil{problem(w,403,"local Wi-Fi and a matching DHCP lease required");return}
  token:=bearer(r)
- if strings.HasPrefix(r.URL.Path,"/v1/admin"){
-  if !authorized(m.adminHash,token){problem(w,401,"admin token required");return}
-  switch{
-  case r.URL.Path=="/v1/admin"&&r.Method=="GET":
-   m.mu.Lock();v:=m.adminSnapshotLocked();m.mu.Unlock();jsonOut(w,200,v);return
-  case r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET":
-   jsonOut(w,200,m.fleet());return
-  case r.URL.Path=="/v1/admin/manage"&&r.Method=="POST":
-   var q manageRequest
-   if e:=readJSON(w,r,&q,2048);e!=nil{problem(w,400,"invalid management request");return}
-   if e:=m.manage(q,true);e!=nil{problem(w,409,e.Error());return}
-   jsonOut(w,200,map[string]bool{"OK":true});return
-  case r.URL.Path=="/v1/admin/action"&&r.Method=="POST":
-   q,e:=decode(w,r);mac:=normalizeMAC(q.MAC)
-   if e!=nil||mac==""{problem(w,400,"invalid request");return}
-   if e=m.deviceAction(mac,"",q.Action,q.Seconds);e!=nil{problem(w,409,e.Error());return}
-   jsonOut(w,200,map[string]bool{"OK":true});return
-  default:problem(w,404,"not found");return
-  }
- }
+ if strings.HasPrefix(r.URL.Path,"/v1/admin"){m.adminHandler(w,r,token);return}
  if m.cluster!=nil{m.roamingSelf(w,r,l,token);return}
  m.mu.Lock();defer m.mu.Unlock()
  m.markSeen(l.MAC)
@@ -365,6 +347,27 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
   if e=m.change(l.MAC,action,q.Seconds);e!=nil{problem(w,400,"action failed");return}
  }
  jsonOut(w,200,m.selfView(l,token))
+}
+func (m *manager) adminHandler(w http.ResponseWriter,r *http.Request,token string){
+  if !authorized(m.adminHash,token){problem(w,401,"admin token required");return}
+  switch{
+  case r.URL.Path=="/v1/admin"&&r.Method=="GET":
+   m.mu.Lock();v:=m.adminSnapshotLocked();m.mu.Unlock();jsonOut(w,200,v);return
+  case r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET":
+   jsonOut(w,200,m.fleet());return
+  case r.URL.Path=="/v1/admin/manage"&&r.Method=="POST":
+   var q manageRequest
+   if e:=readJSON(w,r,&q,2048);e!=nil{problem(w,400,"invalid management request");return}
+   if e:=m.manage(q,true);e!=nil{problem(w,409,e.Error());return}
+   jsonOut(w,200,map[string]bool{"OK":true});return
+  case r.URL.Path=="/v1/admin/action"&&r.Method=="POST":
+   q,e:=decode(w,r);mac:=normalizeMAC(q.MAC)
+   if e!=nil||mac==""{problem(w,400,"invalid request");return}
+   if e=m.deviceAction(mac,"",q.Action,q.Seconds);e!=nil{problem(w,409,e.Error());return}
+   jsonOut(w,200,map[string]bool{"OK":true});return
+  default:problem(w,404,"not found");return
+  }
+
 }
 func randomToken()(string,error){b:=make([]byte,32);_,e:=rand.Read(b);return hex.EncodeToString(b),e}
 func initialize(c config)error{
@@ -407,6 +410,7 @@ func serve(c config)error{
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.Gateway.String(),port));if e!=nil{return e}
  defer ln.Close()
+ if p,e:=readRemoteConfig();e==nil{m.remote=&remoteRuntime{cfg:p};go m.serveRemote()}else if !os.IsNotExist(e){log.Printf("Remote admin disabled: invalid configuration")}
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
@@ -414,6 +418,9 @@ func serve(c config)error{
 }
 func main(){
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
+ if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"remote-admin-"){
+  if e:=remoteCommand(os.Args[1:]);e!=nil{log.Fatal(e)};return
+ }
  if len(os.Args)==2&&os.Args[1]=="peer-config"{
   c,e:=loadConfig();if e!=nil{log.Fatal(e)}
   if e=configurePeer(c);e!=nil{log.Fatal(e)}

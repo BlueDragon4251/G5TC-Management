@@ -30,6 +30,7 @@ type routerView struct {
  Healthy bool
  PeerState string
  TailscaleIP string
+ RemoteAdmin string
  Devices []adminDevice
  Manual []string
  S2S s2sView
@@ -71,6 +72,7 @@ func (m *manager) localRouter()routerView{
  v:=routerView{House:m.c.House,Online:true,Healthy:a.Healthy,Devices:a.Devices,Manual:[]string{},PeerState:"not_configured"}
  if m.cluster!=nil{v.PeerState=m.cluster.syncState()}
  v.TailscaleIP=localTS()
+ v.RemoteAdmin=m.remoteStatus()
  v.S2S=m.s2sStatus()
  if b,e:=os.ReadFile(ad+"/devices");e==nil{
   for _,s:=range strings.Fields(string(b)){if ip,e:=netip.ParseAddr(s);e==nil&&validIP(m.c,ip){v.Manual=append(v.Manual,s)}}
