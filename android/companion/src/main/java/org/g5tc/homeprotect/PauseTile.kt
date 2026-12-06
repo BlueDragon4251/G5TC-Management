@@ -21,9 +21,11 @@ class PauseTile : TileService() {
                 val local=Sites.local(this)
                 val vault=Vault(this)
                 val pin=vault.fingerprint(local.site)?:error("Nicht gekoppelt")
-                val token=vault.getSecret("self_"+local.site.id)?:error("Nicht registriert")
+                if(!vault.hasIdentity())error("Nicht registriert")
+                val token=vault.selfToken(local.site)
                 val api=RouterApi(local,pin,token)
                 var result=api.call("/v1/self")
+                vault.learnPeer(local.site,result)
                 if(result.optBoolean("Registered")&&result.optBoolean("Authorized")&&!result.optBoolean("Legacy")){
                     if(change){
                         val paused=result.optString("State")=="paused"

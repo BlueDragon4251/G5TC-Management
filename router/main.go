@@ -406,7 +406,7 @@ func serve(c config)error{
  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.Gateway.String(),port));if e!=nil{return e}
  defer ln.Close()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
- srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:20*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
+ srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
  return srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
 }

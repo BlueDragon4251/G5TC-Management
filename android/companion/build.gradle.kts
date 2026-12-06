@@ -9,8 +9,8 @@ android {
         applicationId = "org.g5tc.homeprotect"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
     }
     sourceSets.getByName("main").java.srcDir("../common/src/main/java")
     sourceSets.getByName("main").res.srcDir("../common/src/main/res")
@@ -25,6 +25,7 @@ android {
 // Offline QR scanning; no Google Play Services or cloud resolver.
 dependencies {
     implementation("androidx.activity:activity:1.10.1")
+    implementation("androidx.work:work-runtime:2.10.0")
     implementation("androidx.camera:camera-core:1.4.2")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")

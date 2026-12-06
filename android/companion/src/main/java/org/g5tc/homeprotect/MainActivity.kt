@@ -16,6 +16,8 @@ class MainActivity : Activity() {
     private lateinit var vault: Vault
     private lateinit var appearance: BlueUi
     private var lastError: String? = null
+    private var peerWarning=false
+    private lateinit var roamingText:TextView
     private val worker = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private var running = false
@@ -79,13 +81,15 @@ class MainActivity : Activity() {
         detail=appearance.label("Nur dein Gerät. Keine Änderung für andere WLAN-Nutzer.",15f,appearance.muted)
         countdown=appearance.label("",36f,appearance.accent,true)
         appearance.add(card,stateText,12);appearance.add(card,detail,8);appearance.add(card,countdown,8)
+        roamingText=appearance.label("",13f,appearance.muted)
+        appearance.add(card,roamingText,12)
         appearance.add(root,card,24)
         enroll=appearance.button("Werbeblocker aktivieren",true){request("enroll")}
         pause=appearance.button("Werbung kurz erlauben",true){choosePause()}
         resume=appearance.button("Schutz wieder aktivieren",true){request("resume")}
         remove=appearance.button("Dieses Gerät abmelden",false,danger=true){
             AlertDialog.Builder(this).setTitle("Werbeblocker deaktivieren?")
-                .setMessage("Dein Gerät wird dauerhaft aus der Liste entfernt. Andere Geräte bleiben unverändert.")
+                .setMessage("Dein Gerät wird dauerhaft abgemeldet. Bei verbundenen Häusern gilt dies für beide Standorte. Andere Geräte bleiben unverändert.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Abmelden"){_,_->request("remove")}.show()
         }
         listOf(enroll,pause,resume,remove).forEach { appearance.add(root,it,12) }
@@ -104,7 +108,7 @@ class MainActivity : Activity() {
         }
         listOf(scanQr,trust,refresh).forEach { appearance.add(root,it,8) }
         appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
-        appearance.add(root,appearance.label("BlueIT · Home Protect 0.4.0",12f,appearance.muted),12)
+        appearance.add(root,appearance.label("BlueIT · Home Protect 0.5.0",12f,appearance.muted),12)
         render()
     }
     private fun chooseAppearance(){
@@ -147,18 +151,21 @@ class MainActivity : Activity() {
             var site:Site?=null
             var data:JSONObject?=null
             var failure:String?=null
+            var warning=false
             try {
                 val local=Sites.local(this);site=local.site
                 if(action!=null && intended!=site) throw IllegalStateException("WLAN gewechselt. Prüfe den neuen Standort.")
                 val pin=vault.fingerprint(local.site) ?: throw IllegalStateException("Router zuerst sicher koppeln.")
                 val api=RouterApi(local,pin,vault.selfToken(local.site))
                 data=if(action==null) api.call("/v1/self") else api.call("/v1/self/"+action,JSONObject().apply { if(action=="pause")put("Seconds",seconds) })
+                warning=!vault.learnPeer(local.site,data)
             } catch(e:Exception){failure=e.message?:"Router nicht erreichbar"}
             runOnUiThread {
                 if(isDestroyed)return@runOnUiThread
                 current=site;snapshot=data;busy=false
                 pauseEnd=SystemClock.elapsedRealtime()+1000L*(data?.optInt("Remaining",0)?:0)
                 lastError=failure
+                peerWarning=warning
                 render()
             }
         }
@@ -168,11 +175,12 @@ class MainActivity : Activity() {
         val s=snapshot
         val state=s?.optString("State")?:"unknown"
         val enrolled=s?.optBoolean("Registered")==true
-        val permitted=s?.optBoolean("Authorized")==true && s.optBoolean("Legacy")==false
+        val permitted=s?.optBoolean("Authorized")==true && s.optBoolean("Legacy")==false && state!="sync_pending"
         siteText.text=current?.let{"Haus "+it.id+" · "+it.gateway} ?: "Kein unterstütztes Heimnetz erkannt"
         stateText.text=when{
             error!=null->"Nicht verbunden"
             s?.optBoolean("Legacy")==true->"Bereits manuell verwaltet"
+            state=="sync_pending"->"Standortabgleich ausstehend"
             s?.optBoolean("Authorized")==false->"Kopplung erneuern"
             state=="active"->"Schutz aktiv"
             state=="paused"->"Werbepause aktiv"
@@ -183,12 +191,19 @@ class MainActivity : Activity() {
         }
         detail.text=error ?: when{
             s?.optBoolean("Legacy")==true->"Das Gerät steht schon in der alten Adblock-Liste. Entferne den alten Eintrag vor der Selbstregistrierung."
+            state=="sync_pending"->"Die gemeinsame Registrierung konnte noch nicht überprüft werden. Verbinde dich erneut, sobald beide Router erreichbar sind."
             s?.optBoolean("Authorized")==false->"Dieses Gerät ist bereits mit einem anderen App-Schlüssel gekoppelt. Administrator kann die alte Registrierung entfernen."
             state=="active"->"IPv4 und IPv6 · nur dieses Gerät."
             state=="paused"->"Der Router beendet die Pause automatisch."
             state=="fallback"->"Der originale DNS bleibt verfügbar. Die Registrierung bleibt gespeichert."
             state=="pending"->"Der Router übernimmt die Änderung beim nächsten erfolgreichen Gesundheitscheck."
             else->"Standardmäßig ungefiltert. Du entscheidest selbst."
+        }
+        roamingText.text=when {
+            peerWarning->"Partner-Zertifikat weicht ab. Keine automatische Vertrauensänderung."
+            s?.optString("Sync")=="connected"->"Gemeinsamer Schutz · beide Häuser verbunden"
+            s?.optString("Sync")=="offline"->"Partnerabgleich offline · lokaler Schutz bleibt möglich"
+            else->"Lokaler Schutz · zweiter Router noch nicht verbunden"
         }
         stateText.setTextColor(when {
             error!=null || s?.optBoolean("Authorized")==false || state=="fallback" || state=="paused" -> appearance.warning

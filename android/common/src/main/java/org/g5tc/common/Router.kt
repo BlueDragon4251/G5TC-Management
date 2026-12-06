@@ -94,11 +94,34 @@ class Vault(context: Context) {
         c.updateAAD(name.toByteArray(Charsets.UTF_8))
         return c.doFinal(b.copyOfRange(12, b.size)).toString(Charsets.UTF_8)
     }
-    @Synchronized fun selfToken(site: Site): String {
-        val name = "self_" + site.id
-        getSecret(name)?.let { return it }
-        val b = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        return Hex.encode(b).also { putSecret(name, it) }
+    companion object { private val identityLock=Any() }
+    fun hasIdentity():Boolean = synchronized(identityLock) {
+        getSecret("self_shared")!=null || Sites.all.any{getSecret("self_"+it.id)!=null}
+    }
+    fun selfToken(site: Site): String = synchronized(identityLock) {
+        getSecret("self_shared")?.let { return@synchronized it }
+        val here=getSecret("self_"+site.id)
+        val other=Sites.all.first{it.id!=site.id}
+        val token=RoamingIdentity.select(here,getSecret("self_"+other.id))
+            ?:Hex.encode(ByteArray(32).also { SecureRandom().nextBytes(it) })
+        putSecret("self_shared",token)
+        token
+    }
+    /** Learn a second public pin only from an already pinned router response.
+     * Never overwrite a previously trusted, different pin silently.
+     */
+    fun learnPeer(site:Site,response:JSONObject):Boolean{
+        val house=response.optString("PeerHouse")
+        val pin=response.optString("PeerPin")
+        if(house.isEmpty()&&pin.isEmpty())return true
+        val peer=Sites.all.firstOrNull{it.id==house&&it.id!=site.id}?:return false
+        val normalized=try{Hex.pin(pin)}catch(_:IllegalArgumentException){return false}
+        synchronized(identityLock){
+            val old=fingerprint(peer)
+            if(old!=null&&old!=normalized)return false
+            if(old==null)setFingerprint(peer,normalized)
+        }
+        return true
     }
 }
 
@@ -121,14 +144,14 @@ class RouterApi(private val local: LocalRouter, pin: String, private val token: 
         }), null)
     }
     fun call(path: String, body: JSONObject? = null): JSONObject {
-        require(path in setOf("/v1/self", "/v1/self/enroll", "/v1/self/remove", "/v1/self/pause", "/v1/self/resume", "/v1/admin", "/v1/admin/action"))
+        require(path in setOf("/v1/self", "/v1/self/enroll", "/v1/self/remove", "/v1/self/pause", "/v1/self/resume", "/v1/admin", "/v1/admin/action", "/v1/admin/fleet", "/v1/admin/manage"))
         // Bind to the actual Wi-Fi Network, not a cellular/VPN route. No redirects.
         val conn = local.network.openConnection(URL("https://" + local.site.gateway + ":9443" + path), Proxy.NO_PROXY) as HttpsURLConnection
         conn.sslSocketFactory = tls.socketFactory
         // Keep standard hostname verification enabled (certificate includes the LAN IP SAN).
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 4000
-        conn.readTimeout = 12000
+        conn.readTimeout = when(path){"/v1/admin/manage"->145000;"/v1/admin/fleet"->30000;else->20000}
         conn.useCaches = false
         conn.setRequestProperty("X-Home-Protect", "1")
         conn.setRequestProperty("Authorization", "Bearer " + token)
