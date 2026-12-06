@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.4.1"
+ version = "0.4.2"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -423,6 +423,7 @@ func serve(c config)error{
  // Optional browser portal: failure never interrupts the original native
  // service, DNS worker, peer listener or remote Master.
  go m.serveWeb()
+ go webACMELoop()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
@@ -430,6 +431,9 @@ func serve(c config)error{
 }
 func main(){
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
+ if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"web-acme-"){
+  if e:=webACMECommand(os.Args[1:]);e!=nil{log.Fatal(e)};return
+ }
  if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"web-"){
   if e:=webCommand(os.Args[1:]);e!=nil{log.Fatal(e)};return
  }

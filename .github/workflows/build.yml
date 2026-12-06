@@ -25,7 +25,8 @@ jobs:
           sh -n install.sh
           sh -n upgrade.sh
           sh -n adguard-setup.sh
-          tar -czf G5TC_Home_Manager_ARM64.tar.gz g5tc-home-manager install.sh upgrade.sh adguard-setup.sh README.md
+          sh -n web-acme-setup.sh
+          tar -czf G5TC_Home_Manager_ARM64.tar.gz g5tc-home-manager install.sh upgrade.sh adguard-setup.sh web-acme-setup.sh README.md
           sha256sum G5TC_Home_Manager_ARM64.tar.gz > G5TC_Home_Manager_ARM64.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:

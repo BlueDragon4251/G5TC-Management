@@ -54,13 +54,23 @@ func validateWebCertificate(c webConfig,cert tls.Certificate,now time.Time)(*x50
  return leaf,nil
 }
 func loadWebCertificate(c webConfig)(tls.Certificate,*x509.Certificate,error){
- var empty tls.Certificate
- key,e:=os.Lstat(webKeyPath);if e!=nil||!key.Mode().IsRegular()||key.Mode().Perm()&0077!=0||key.Size()>64*1024{return empty,nil,errors.New("web-key.pem must be a root-protected regular file (0600)")}
- crt,e:=os.Lstat(webCertPath);if e!=nil||!crt.Mode().IsRegular()||crt.Size()>512*1024{return empty,nil,errors.New("web-cert.pem missing or invalid")}
- cert,e:=tls.LoadX509KeyPair(webCertPath,webKeyPath)
- if e!=nil{return empty,nil,errors.New("web TLS certificate and key cannot be loaded")}
+ cert,e:=readWebKeyPair()
+ if e!=nil{return cert,nil,e}
  leaf,e:=validateWebCertificate(c,cert,time.Now())
  return cert,leaf,e
+}
+func readWebKeyPair()(tls.Certificate,error){
+ var empty tls.Certificate
+ if _,e:=os.Lstat(webLivePath);e==nil{
+  b,e:=privateFile(webLivePath,640*1024)
+  if e!=nil{return empty,e}
+  return tls.X509KeyPair(b,b)
+ }else if !os.IsNotExist(e){return empty,e}
+ key,e:=os.Lstat(webKeyPath);if e!=nil||!key.Mode().IsRegular()||key.Mode().Perm()&0077!=0||key.Size()>64*1024{return empty,errors.New("web-key.pem must be a root-protected regular file (0600)")}
+ crt,e:=os.Lstat(webCertPath);if e!=nil||!crt.Mode().IsRegular()||crt.Size()>512*1024{return empty,errors.New("web-cert.pem missing or invalid")}
+ cert,e:=tls.LoadX509KeyPair(webCertPath,webKeyPath)
+ if e!=nil{return empty,errors.New("web TLS certificate and key cannot be loaded")}
+ return cert,nil
 }
 // The listener still uses the dedicated LAN socket on 9446. StandardHTTPS
 // opts into an external, explicitly provisioned LAN-only 443 redirect.
@@ -111,8 +121,10 @@ func(m *manager)serveWeb(){
  c,e:=readWebConfig()
  if os.IsNotExist(e){return}
  if e!=nil{log.Printf("Home Protect Web disabled: invalid configuration");return}
- cert,_,e:=loadWebCertificate(c)
- if e!=nil{log.Printf("Home Protect Web disabled: %v",e);return}
+ // A fresh TLS handshake reads the currently committed certificate pair.
+ // A failed renewal never replaces the existing pair. If it has expired,
+ // reject handshakes until a valid pair has been installed.
+ if _,_,e:=loadWebCertificate(c);e!=nil{log.Printf("Home Protect Web TLS not ready: %v",e)}
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{
   var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)})
   if e!=nil{return e};return se
@@ -127,7 +139,9 @@ func(m *manager)serveWeb(){
  func()bool{current,e:=readWebConfig();return e==nil&&current==c},http.HandlerFunc(m.handler))
  srv:=&http.Server{
   Handler:h,ReadHeaderTimeout:4*time.Second,ReadTimeout:10*time.Second,WriteTimeout:120*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,
-  TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{cert}},
+  TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12,GetCertificate:func(*tls.ClientHelloInfo)(*tls.Certificate,error){
+   cert,_,e:=loadWebCertificate(c);if e!=nil{return nil,e};return &cert,nil
+  }},
  }
  log.Printf("Home Protect Web enabled on local LAN %s",ln.Addr())
  if e=srv.ServeTLS(ln,"","");e!=nil&&!errors.Is(e,http.ErrServerClosed){log.Printf("Home Protect Web stopped: %v",e)}
