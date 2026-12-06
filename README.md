@@ -42,3 +42,7 @@ Home Manager 0.2.2 restores the exact remote-admin firewall hook immediately aft
 ## AdGuard management
 
 Home Manager 0.3.0 and Master 0.6.0 add a dedicated per-house DNS tab using the existing authenticated HTTPS and private peer routes. Live statistics, bounded query-log search/pages, existing allow/block lists, curated catalog, rule editing with revision check and quick domain rules are supported. The original loopback AdGuard UI is not exposed or restarted. One-time root-only local credential setup is required using the packaged adguard-setup.sh. DNS settings are read-only for now; no unrestricted upstream or DHCP modifications. Home Protect remains 0.5.2. See router/README.md for installation and limitations.
+
+## Browser companion and custom filter URLs
+
+Home Manager 0.4.0 adds an optional LAN-only Home Protect Web companion for iOS, iPadOS and desktop browsers, sharing the existing device registry and pause logic. Provision trusted HTTPS and a single locally resolved hostname before enabling it (see router/README.md). Master 0.6.1 adds named public Git-hosted custom block/allow lists. No native APK signing or existing native credentials change. Home Protect Android remains 0.5.2.

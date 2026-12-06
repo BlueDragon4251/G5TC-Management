@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050816">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Lokalen Home-Protect-DNS-Schutz verwalten">
+<title>Home Protect</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+<header class="brand"><img src="/icon-192.png" alt="" width="44" height="44"><div><p>BLUEIT / NETWORK PROTECTION</p><h1>Home Protect</h1></div></header>
+<p id="location" class="muted">Lokalen Router erkennen …</p>
+<section class="panel" aria-labelledby="state" aria-live="polite">
+<p id="connection" class="eyebrow">VERBINDUNG WIRD GEPRÜFT</p>
+<h2 id="state">Schutzstatus wird geladen</h2>
+<p id="detail" class="muted">Verbinde dich mit deinem Heim-WLAN oder LAN.</p>
+<p id="countdown" class="timer" hidden></p>
+<p id="feedback" role="status" hidden></p>
+<div id="enrollGroup" hidden><button id="enroll" class="primary">Schutz für dieses Gerät aktivieren</button><p class="small">Freiwillig. Nur dieses Gerät wird registriert.</p></div>
+<div id="pauseGroup" hidden><p>Werbung vorübergehend erlauben</p><div class="durations">
+<button data-seconds="60">1 Min.</button><button data-seconds="300">5 Min.</button><button data-seconds="900">15 Min.</button><button data-seconds="1800">30 Min.</button>
+</div></div>
+<button id="resume" class="primary" hidden>Schutz sofort fortsetzen</button>
+<button id="remove" class="danger" hidden>Dieses Gerät abmelden</button>
+<button id="refresh" class="secondary">Status aktualisieren</button>
+</section>
+<section class="panel">
+<h2 class="section-title">Als App verwenden</h2>
+<p>iPhone / iPad: in Safari „Teilen“ und „Zum Home-Bildschirm“ wählen. Falls angeboten, „Als Web-App öffnen“ aktivieren. Windows: die Seite in Edge oder Chrome als App installieren.</p>
+<p class="small">Öffne vor der ersten Registrierung die installierte Web-App. Browserprofile und separat installierte Web-Apps können eigene Sitzungen haben. Die Identität bleibt in diesem Browser gespeichert; lösche seine Website-Daten nicht, solange das Gerät registriert ist.</p>
+</section>
+<p class="small foot">Die Filterung und Werbepausen laufen auf dem Router weiter, auch wenn diese Seite geschlossen ist. Kein VPN oder App Store nötig. Nur im jeweiligen Heimnetz verfügbar. Bei einer neuen privaten WLAN-MAC öffne die Web-App einmal für die Standortzuordnung.</p>
+</main>
+</body>
+</html>
