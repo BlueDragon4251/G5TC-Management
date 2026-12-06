@@ -51,6 +51,7 @@ var exact=[]string{
  "etc/rc.local","etc/openwrt_release","etc/os-release",
  "etc/g5tc-s2s-firewall.sh","etc/g5tc-web-firewall.sh","etc/g5tc-boot-recovery.sh",
  "etc/crontabs/root","data/g5tc-backup/backup-auto.sh","data/g5tc-backup/ensure-schedule.sh","data/g5tc-backup/recipient.txt",
+ "data/g5tc-credentials/agent.password","data/g5tc-credentials/root-changed","data/g5tc-credentials/root-verified","data/g5tc-credentials/agent-changed",
  "data/g5tc-deploy/house","data/g5tc-deploy/web-host","data/g5tc-deploy/web-vip","data/g5tc-deploy/remote-enabled","data/g5tc-deploy/backup-enabled",
 }
 var trees=[]string{"etc/config","etc/dropbear","data/g5tc-adblock","data/g5tc-s2s","data/tailscale","data/adguardhome","data/g5tc-manager"}

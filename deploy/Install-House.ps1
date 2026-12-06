@@ -87,6 +87,13 @@ try {
   Write-Host "Uploading verified bundle to house $House ($target)"
   $cmd = "set -eu; umask 077; mkdir '$remote'; cat > '$remote/bundle.tgz'; echo '$sum  $remote/bundle.tgz' | sha256sum -c; mkdir '$remote/files'; tar -xzf '$remote/bundle.tgz' -C '$remote/files'; rm '$remote/bundle.tgz'"
   Start-SSHStream -Command $cmd -Upload $true -File $archive
+  # Keep the original root session open while the operator verifies a second
+  # login, then force an independent password-only connection from this wrapper.
+  Invoke-SSH -Tty -Command "cd '$remote/files' && sh ./credentials.sh $House root"
+  Write-Host 'Enter the NEW root SSH password to independently verify authentication.'
+  & $ssh -T -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o ControlMaster=no -o ControlPath=none -o BatchMode=no -p $SshPort "root@$target" 'set -eu; test "$(id -u)" = 0; test -f /data/g5tc-credentials/root-changed || test -f /data/g5tc-credentials/root-verified; umask 077; touch /data/g5tc-credentials/root-verified; echo root_password_login_verified=true'
+  if ($LASTEXITCODE -ne 0) { throw 'New root password login failed; deployment stopped' }
+  Invoke-SSH -Tty -Command "cd '$remote/files' && sh ./credentials.sh $House agent"
   Invoke-SSH -Tty -Command "cd '$remote/files' && sh ./g5tc-install.sh --house $House"
   $pattern = "^/data/g5tc-backups/house$House-baseline-\d{8}\.tar\.gz\.age$"
   $remoteFiles = @(Invoke-SSH -Command "ls -1 /data/g5tc-backups/house$House-baseline-*.tar.gz.age")

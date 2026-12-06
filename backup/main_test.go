@@ -62,3 +62,8 @@ func TestAutomationScope(t *testing.T){
  for _,p:=range []string{"etc/crontabs/root","data/g5tc-backup/backup-auto.sh","data/g5tc-backup/ensure-schedule.sh","data/g5tc-backup/recipient.txt"}{if !safeName(p){t.Fatal("not included",p)}}
  for _,p:=range []string{"data/g5tc-backups/house2-baseline-20261206.tar.gz.age","data/g5tc-backup/identity.txt","data/g5tc-backup/time-recovery/zwrt_zte_sntp.before"}{if safeName(p){t.Fatal("unexpected inclusion",p)}}
 }
+
+func TestCredentialBackupScope(t *testing.T){
+ if !safeName("data/g5tc-credentials/agent.password"){t.Fatal("agent startup credential missing")}
+ for _,p:=range []string{"etc/shadow","data/g5tc-credentials/.rotate.abc/old.password","data/g5tc-credentials/agent.password.new"}{if safeName(p){t.Fatal("unexpected inclusion",p)}}
+}
