@@ -99,3 +99,24 @@ func TestDNSFilterURLRedaction(t *testing.T){
  if s:=visibleFilterURL("https://user:pass@example.com/list?token=secret#frag");s!="https://example.com/list"{t.Fatal(s)}
  if s:=visibleFilterURL("/data/private.txt");strings.Contains(s,"private"){t.Fatal(s)}
 }
+
+func TestPortalRewriteIdempotentAndConflict(t *testing.T){
+ rows:=[]aghPortalRewrite{}
+ writes:=0
+ s:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  switch r.URL.Path{
+  case "/control/rewrite/list":json.NewEncoder(w).Encode(rows)
+  case "/control/rewrite/add":
+   writes++;var row aghPortalRewrite
+   if json.NewDecoder(r.Body).Decode(&row)!=nil||row.Domain!="protect.example.com"||row.Answer!="192.168.8.254"{t.Error("wrong portal rewrite")}
+   rows=append(rows,row)
+  default:t.Error("unexpected route",r.URL.Path);w.WriteHeader(404)
+  }
+ }));defer s.Close()
+ a:=newAGHClient(aghCredentials{});a.origin=s.URL
+ for i:=0;i<2;i++{if e:=a.ensurePortalRewrite(context.Background(),"protect.example.com","192.168.8.254");e!=nil{t.Fatal(e)}}
+ if writes!=1{t.Fatal(writes)}
+ if e:=a.ensurePortalRewrite(context.Background(),"protect.example.com","192.168.254.254");e==nil{t.Fatal("conflict accepted")}
+ if e:=a.ensurePortalRewrite(context.Background(),"protect.example.com","8.8.8.8");e==nil{t.Fatal("external rewrite accepted")}
+ if writes!=1{t.Fatal("conflict caused write")}
+}

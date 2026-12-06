@@ -173,7 +173,8 @@ if [ -n "$HOST" ]; then
         uci commit dhcp
         /etc/init.d/dnsmasq reload
     fi
-    echo "Verify the portal resolves to $VIP on filtered AND unfiltered clients; AdGuard rewrite must be configured independently."
+    "$HM" adguard-portal
+    echo "Verify the portal resolves to $VIP on filtered AND unfiltered clients."
     if ! "$HM" web-acme-status | grep -qx 'enabled=true'; then
         if ! "$HM" web-acme-status | grep -qx 'configured=true'; then sh "$SRC/manager/web-acme-setup.sh"; fi
         "$HM" web-acme-test
@@ -193,7 +194,7 @@ if ! grep -Fxq "$BOOTLINE" /etc/rc.local; then
     TMP=$(mktemp /etc/.g5tc-rc-local.XXXXXX)
     awk -v line="$BOOTLINE" 'NR==1 {print; print line; next} {print}' /etc/rc.local > "$TMP"
     if ! sh -n "$TMP"; then rm -f "$TMP"; fail "rc.local syntax"; fi
-    chmod 755 "$TMP"; chown root:root "$TMP"
+    chmod 700 "$TMP"; chown root:root "$TMP"
     mv "$TMP" /etc/rc.local
 fi
 say "Encrypted baseline"

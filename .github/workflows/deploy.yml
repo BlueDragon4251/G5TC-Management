@@ -32,11 +32,19 @@ jobs:
           ! grep -Fq '100.122.233.24' deploy/legacy/g5tc-boot-recovery.sh
           (cd router && go test ./...)
           (cd backup && go test ./...)
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          Get-ChildItem deploy/*.ps1 | ForEach-Object {
+            $errors = $null; $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors) { throw ($errors | Out-String) }
+          }
       - name: Build trusted project components
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/g5tc/manager dist/g5tc/backup dist/g5tc/payload dist/g5tc/private
+          mkdir -p dist/g5tc/manager dist/g5tc/backup dist/g5tc/payload dist/g5tc/private dist/g5tc/windows
           cp deploy/*.sh deploy/README.md deploy/*.ps1 dist/g5tc/
           cp -a deploy/legacy dist/g5tc/
           (cd router && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../dist/g5tc/manager/g5tc-home-manager .)
@@ -48,6 +56,12 @@ jobs:
           mkdir -p /tmp/g5tc-age
           tar -xzf /tmp/g5tc-age.tar.gz -C /tmp/g5tc-age
           cp "$(find /tmp/g5tc-age -type f -name age -print -quit)" dist/g5tc/backup/age
+          (cd backup && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/g5tc/windows/g5tc-backup.exe .)
+          curl -fsSL --retry 3 https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip -o /tmp/g5tc-age-win.zip
+          echo '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f  /tmp/g5tc-age-win.zip' | sha256sum -c
+          mkdir -p /tmp/g5tc-age-win
+          unzip -q /tmp/g5tc-age-win.zip -d /tmp/g5tc-age-win
+          cp "$(find /tmp/g5tc-age-win -type f -name age.exe -print -quit)" dist/g5tc/windows/age.exe
           (cd dist/g5tc; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           tar -czf dist/G5TC_Deploy_ARM64.tar.gz -C dist/g5tc .
           (cd dist && sha256sum G5TC_Deploy_ARM64.tar.gz > G5TC_Deploy_ARM64.tar.gz.sha256)

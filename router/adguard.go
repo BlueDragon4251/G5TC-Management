@@ -131,6 +131,7 @@ func(a *aghClient)call(ctx context.Context,method,path string,params url.Values,
   "/stats":"GET","/querylog":"GET","/filtering/status":"GET","/dns_info":"GET",
   "/filtering/add_url":"POST","/filtering/remove_url":"POST","/filtering/set_url":"POST",
   "/filtering/set_rules":"POST","/filtering/refresh":"POST",
+  "/rewrite/list":"GET","/rewrite/add":"POST",
  }
  if allowed[path]!=method{return errors.New("AdGuard-Endpunkt nicht freigegeben")}
  var input io.Reader
@@ -373,8 +374,36 @@ func(m *manager)dnsOperation(q dnsRequest,write,allowRemote bool)(dnsResult,erro
  if e=a.write(ctx,q);e!=nil{return result,e}
  result.OK=true;return result,nil
 }
+// Only used by the local root CLI; never exposed through the Master API.
+type aghPortalRewrite struct {
+ Domain string `json:"domain"`
+ Answer string `json:"answer"`
+ Enabled *bool `json:"enabled,omitempty"`
+}
+func(a *aghClient) ensurePortalRewrite(ctx context.Context,host,vip string)error{
+ if !validWebHostname(host)||(vip!="192.168.8.254"&&vip!="192.168.254.254"){return errors.New("invalid local portal rewrite")}
+ check:=func()(bool,error){
+  var rows []aghPortalRewrite
+  if e:=a.call(ctx,"GET","/rewrite/list",nil,nil,&rows);e!=nil{return false,e}
+  if rows==nil{return false,errors.New("invalid rewrite list")}
+  count:=0
+  for _,row:=range rows{
+   if strings.EqualFold(strings.TrimSuffix(row.Domain,"."),host){
+    if row.Answer!=vip||(row.Enabled!=nil&&!*row.Enabled){return false,errors.New("conflicting portal rewrite; review locally")}
+    count++
+   }
+  }
+  if count>1{return false,errors.New("duplicate portal rewrites; review locally")}
+  return count==1,nil
+ }
+ if found,e:=check();e!=nil||found{return e}
+ enabled:=true
+ if e:=a.call(ctx,"POST","/rewrite/add",nil,aghPortalRewrite{host,vip,&enabled},nil);e!=nil{return e}
+ if found,e:=check();e!=nil{return e}else if !found{return errors.New("portal rewrite not confirmed")}
+ return nil
+}
 func adguardCommand(args []string)error{
- if len(args)!=1{return errors.New("usage: adguard-config | adguard-status | adguard-disable")}
+ if len(args)!=1{return errors.New("usage: adguard-config | adguard-status | adguard-disable | adguard-portal")}
  switch args[0]{
  case "adguard-config":
   // Exactly two lines on stdin (username and password). No secrets in argv,
@@ -397,6 +426,16 @@ func adguardCommand(args []string)error{
   ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second);defer cancel()
   f,e:=a.filtering(ctx);if e!=nil{return e}
   fmt.Printf("configured=true\napi=verified\nfiltering=%t\nblocklists=%d\nallowlists=%d\n",*f.Enabled,len(f.Filters),len(f.Whitelist))
+  return nil
+ case "adguard-portal":
+  w,e:=readWebConfig();if e!=nil{return e};if !w.StandardHTTPS{return errors.New("standard HTTPS portal not configured")}
+  site,e:=loadConfig();if e!=nil{return e}
+  vip:="";switch site.House{case "1":vip="192.168.8.254";case "2":vip="192.168.254.254";default:return errors.New("unknown house")}
+  c,e:=loadAGHCredentials();if e!=nil{return e}
+  a:=newAGHClient(c);defer a.http.CloseIdleConnections()
+  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
+  if e=a.ensurePortalRewrite(ctx,w.Hostname,vip);e!=nil{return e}
+  fmt.Println("Portal DNS rewrite verified. Test actual DNS resolution on both client paths.")
   return nil
  case "adguard-disable":
   if e:=os.Remove(aghConfigPath);e!=nil&&!os.IsNotExist(e){return e}
