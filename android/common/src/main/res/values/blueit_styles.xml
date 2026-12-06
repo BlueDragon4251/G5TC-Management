@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.BlueIT.Light" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#0284C7</item>
+        <item name="android:windowBackground">#F1F5F9</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <style name="Theme.BlueIT.Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#38BDF8</item>
+        <item name="android:windowBackground">#050816</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <style name="Theme.BlueIT" parent="Theme.BlueIT.Dark"/>
+</resources>

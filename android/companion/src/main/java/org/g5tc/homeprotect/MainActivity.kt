@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var vault: Vault
-    private lateinit var appearance: ProtectUi
+    private lateinit var appearance: BlueUi
     private var lastError: String? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
@@ -50,15 +50,16 @@ class MainActivity : Activity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         val dark = Appearance.isDark(this)
-        setTheme(if (dark) R.style.Theme_HomeProtect_Dark else R.style.Theme_HomeProtect_Light)
+        setTheme(if (dark) R.style.Theme_BlueIT_Dark else R.style.Theme_BlueIT_Light)
         super.onCreate(savedInstanceState)
         vault=Vault(this)
         pairingSite=savedInstanceState?.getString("pairingSite")
-        appearance=ProtectUi(this,dark)
+        appearance=BlueUi(this,dark)
         val root=appearance.root()
         val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
         val heading=appearance.column()
-        heading.addView(appearance.label("Home Protect",28f,bold=true))
+        heading.addView(appearance.brand("BLUEIT / HOME NETWORK"))
+        appearance.add(heading,appearance.label("Home Protect",28f,bold=true),5)
         siteText=appearance.label("Standort wird erkannt…",14f,appearance.muted)
         heading.addView(siteText)
         header.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
@@ -67,7 +68,7 @@ class MainActivity : Activity() {
         header.addView(theme,LinearLayout.LayoutParams(-2,-2))
         appearance.add(root,header,0)
 
-        val card=appearance.card()
+        val card=appearance.card(highlight=true)
         val shield=ImageView(this).apply {
             setImageResource(R.drawable.ic_shield)
             contentDescription=null
@@ -77,18 +78,18 @@ class MainActivity : Activity() {
         stateText=appearance.label("Verbindung prüfen",25f,appearance.accent,true)
         detail=appearance.label("Nur dein Gerät. Keine Änderung für andere WLAN-Nutzer.",15f,appearance.muted)
         countdown=appearance.label("",36f,appearance.accent,true)
-        appearance.add(card,stateText,16);appearance.add(card,detail,8);appearance.add(card,countdown,8)
+        appearance.add(card,stateText,12);appearance.add(card,detail,8);appearance.add(card,countdown,8)
         appearance.add(root,card,24)
         enroll=appearance.button("Werbeblocker aktivieren",true){request("enroll")}
         pause=appearance.button("Werbung kurz erlauben",true){choosePause()}
         resume=appearance.button("Schutz wieder aktivieren",true){request("resume")}
-        remove=appearance.button("Dieses Gerät abmelden",false){
+        remove=appearance.button("Dieses Gerät abmelden",false,danger=true){
             AlertDialog.Builder(this).setTitle("Werbeblocker deaktivieren?")
                 .setMessage("Dein Gerät wird dauerhaft aus der Liste entfernt. Andere Geräte bleiben unverändert.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton("Abmelden"){_,_->request("remove")}.show()
         }
         listOf(enroll,pause,resume,remove).forEach { appearance.add(root,it,12) }
-        appearance.add(root,appearance.label("Router",16f,bold=true),28)
+        appearance.add(root,appearance.brand("ROUTER & VERBINDUNG"),28)
         trust=appearance.button("Router koppeln / Fingerabdruck ändern",false){
             val site=current
             if(site==null){request();return@button}
@@ -99,11 +100,11 @@ class MainActivity : Activity() {
             val target=current
             if(target==null){request();return@button}
             pairingSite=target.id
-            PairingUi.scan(this)
+            if(!PairingUi.scan(this)) pairingSite=null
         }
         listOf(scanQr,trust,refresh).forEach { appearance.add(root,it,8) }
         appearance.add(root,appearance.label("DNS-Schutz über den lokalen Router. Apps mit eigenem verschlüsseltem DNS können die Filterung umgehen.",13f,appearance.muted),24)
-        appearance.add(root,appearance.label("Home Protect 0.3.0",12f,appearance.muted),12)
+        appearance.add(root,appearance.label("BlueIT · Home Protect 0.4.0",12f,appearance.muted),12)
         render()
     }
     private fun chooseAppearance(){
@@ -124,7 +125,7 @@ class MainActivity : Activity() {
     @Deprecated("Native Activity scanner callback")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode!=com.google.zxing.integration.android.IntentIntegrator.REQUEST_CODE)return
+        if(requestCode!=PairingUi.REQUEST_CODE)return
         val target=Sites.all.firstOrNull{it.id==pairingSite}
         pairingSite=null
         val raw=PairingUi.result(requestCode,resultCode,data)?:return
@@ -191,7 +192,7 @@ class MainActivity : Activity() {
         }
         stateText.setTextColor(when {
             error!=null || s?.optBoolean("Authorized")==false || state=="fallback" || state=="paused" -> appearance.warning
-            state=="active" -> appearance.accent
+            state=="active" -> appearance.success
             else -> appearance.ink
         })
         countdown.visibility=if(state=="paused") android.view.View.VISIBLE else android.view.View.GONE

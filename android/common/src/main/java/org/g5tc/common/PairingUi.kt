@@ -10,22 +10,28 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.integration.android.IntentIntegrator
+import android.util.Log
 
 /** Offline scanning. Existing HTTPS certificate and IP-SAN verification remain mandatory. */
 @Suppress("DEPRECATION")
 object PairingUi {
-    fun scan(activity: Activity) {
-        IntentIntegrator(activity)
-            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt("G5TC-Kopplungscode scannen")
-            .setBeepEnabled(false)
-            .setBarcodeImageEnabled(false)
-            .setOrientationLocked(false)
-            .initiateScan()
+    const val REQUEST_CODE=9443
+    fun scan(activity: Activity): Boolean {
+        return try {
+            activity.startActivityForResult(Intent(activity,QrScannerActivity::class.java),REQUEST_CODE)
+            true
+        } catch(e: Exception) {
+            Log.e("G5TC-Pairing","Scanner could not open",e)
+            Toast.makeText(activity,"QR-Scanner nicht verfügbar. Manuelle Kopplung bleibt möglich.",Toast.LENGTH_LONG).show()
+            false
+        } catch(e: LinkageError) {
+            Log.e("G5TC-Pairing","Scanner dependency unavailable",e)
+            Toast.makeText(activity,"QR-Scanner konnte nicht geladen werden.",Toast.LENGTH_LONG).show()
+            false
+        }
     }
     fun result(requestCode: Int, resultCode: Int, data: Intent?): String? =
-        IntentIntegrator.parseActivityResult(requestCode,resultCode,data)?.contents
+        if(requestCode==REQUEST_CODE && resultCode==Activity.RESULT_OK) data?.getStringExtra(QrScannerActivity.RESULT_PAYLOAD) else null
 
     fun accept(activity: Activity, expected: Site, vault: Vault, raw: String, onSaved: () -> Unit) {
         try {

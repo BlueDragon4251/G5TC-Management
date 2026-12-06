@@ -22,3 +22,7 @@ The Companion has a refreshed native UI, system/light/dark appearance selection 
 ## Current Android releases
 
 Home Protect 0.3.0 and Master 0.2.0 support offline QR pairing. Normal CI no longer publishes debug APKs. A manually triggered signed-release workflow produces installable releases after the owner configures the private signing environment. See [setup and migration instructions](docs/ANDROID_RELEASE.md). The router protocol remains compatible with Home Manager 0.1.1.
+
+## BlueIT Android refresh
+
+Home Protect 0.4.0 and Master 0.3.0 use the BlueIT ink/panel/cyan palette and shared native styling, with dark/light/system selection. Master has separate Overview, Devices and Router tabs; only verified local sessions are reported online. Both apps use a dedicated offline CameraX QR scanner, explicit runtime CAMERA permission, and QR import from an image through Android's document picker. The legacy IntentIntegrator/CaptureActivity flow is removed. QR trust, TLS pins, app IDs, token storage, release key and router API are unchanged. Physical camera and permission handling must still be tested on-device; unit tests exercise the decoder, padded Y-plane data and existing strict QR payload parsing.

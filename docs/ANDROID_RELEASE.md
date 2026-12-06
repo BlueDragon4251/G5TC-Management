@@ -21,3 +21,7 @@ The QR code is a public TLS pin plus the physical site number: `g5tc-pair:v1:<ho
 An already connected Master can display the QR code after a successful authenticated status request; this is the easiest way to pair other family devices. For bootstrap on the PC, use the public fingerprint obtained via trusted SSH (`g5tc-home-manager fingerprint`) and run `python -m pip install "qrcode[pil]"` followed by `python scripts/pairing-qr.py 2 FINGERPRINT` to generate a local PNG. Do not submit a fingerprint to a third-party QR generator. Manual input remains available. Master authentication still requires its separately provisioned admin token. No router upgrade is necessary.
 
 A QR is not a recovery credential. A device with an existing registration and a lost app token must still be removed by the administrator before re-enrollment. No automatic ownership takeover is allowed.
+
+## Scanner update (Home Protect 0.4 / Master 0.3)
+
+Install as an in-place signed update; no new router certificate or admin token is required. The QR screen requests camera access explicitly. If denied or the camera is unavailable, use **QR-Code aus Bild auswählen** (Android document picker; no broad storage permission) or the existing manual pairing. The camera processes frames on-device; only the validated pairing payload is returned. The old ZXing embedded CaptureActivity was replaced with CameraX plus ZXing core. If there is a device-specific crash, capture `adb logcat -b crash -d` after reproducing it and redact unrelated private content.
