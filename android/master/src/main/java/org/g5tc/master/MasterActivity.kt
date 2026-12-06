@@ -348,7 +348,7 @@ class MasterActivity:Activity(){
             val r=all.getJSONObject(i);val house=r.getString("House")
             if(house in listOf("1","2"))values[house]=r
         }
-        val own=values[session.route.site.id]?:error("Router-Identität fehlt in der Antwort.")
+        val own=values[session.route.site.id]?:throw IllegalStateException("Router-Identität fehlt in der Antwort.")
         require(own.optBoolean("Online")){"Router hat seinen Standort nicht bestätigt."}
         vault.learnRemoteAddress(session.route.site,own.optString("TailscaleIP"))
         return values
@@ -365,7 +365,7 @@ class MasterActivity:Activity(){
             val connector=MasterAccess(this,vault)
             try{
                 if(change!=null){
-                    val selected=intended?:error("Zuerst einen Router verifizieren.")
+                    val selected=intended?:throw IllegalStateException("Zuerst einen Router verifizieren.")
                     val session=connector.connect(selected)
                     // Never fail over a write after an ambiguous timeout.
                     try{session.api.call("/v1/admin/manage",change)}

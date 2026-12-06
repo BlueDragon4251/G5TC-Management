@@ -80,11 +80,12 @@ class Vault(context: Context) {
         val value=address.trim()
         require(value.isEmpty()||TailnetIPv4.valid(value)){"Eine gültige Tailscale-IPv4-Adresse (100.64.0.0/10) eingeben."}
         val editor=prefs.edit()
-        if(value.isEmpty())editor.remove("remote_"+site.id) else editor.putString("remote_"+site.id,value)
+        if(value.isEmpty())editor.remove("remote_"+site.id).putBoolean("remote_disabled_"+site.id,true)
+        else editor.putString("remote_"+site.id,value).remove("remote_disabled_"+site.id)
         check(editor.commit()){"Speichern fehlgeschlagen."}
     }
     fun learnRemoteAddress(site:Site,address:String){
-        if(TailnetIPv4.valid(address)&&remoteAddress(site)==null)setRemoteAddress(site,address)
+        if(TailnetIPv4.valid(address)&&remoteAddress(site)==null&&!prefs.getBoolean("remote_disabled_"+site.id,false))setRemoteAddress(site,address)
     }
     fun setFingerprint(site: Site, value: String) {
         check(prefs.edit().putString("pin_" + site.id, Hex.pin(value)).commit()) { "Speichern fehlgeschlagen." }

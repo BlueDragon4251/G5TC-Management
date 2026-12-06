@@ -402,6 +402,8 @@ func serve(c config)error{
  m.seen=map[string]time.Time{}
  var e2 error
  m.cluster,e2=openCluster(c,m.devices);if e2!=nil{return e2}
+ // Publish all immutable runtime fields before starting any listeners.
+ if p,e:=readRemoteConfig();e==nil{m.remote=&remoteRuntime{cfg:p}}else if !os.IsNotExist(e){log.Printf("Remote admin disabled: invalid configuration")}
  if m.cluster!=nil{
   go m.servePeer()
   go func(){for{_=m.peerFirewall();_=m.cluster.refresh();time.Sleep(10*time.Second)}}()
@@ -410,7 +412,7 @@ func serve(c config)error{
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.Gateway.String(),port));if e!=nil{return e}
  defer ln.Close()
- if p,e:=readRemoteConfig();e==nil{m.remote=&remoteRuntime{cfg:p};go m.serveRemote()}else if !os.IsNotExist(e){log.Printf("Remote admin disabled: invalid configuration")}
+ if m.remote!=nil{go m.serveRemote()}
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
