@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.widget.*
@@ -26,6 +28,15 @@ class MasterActivity:Activity(){
     private var reload=false
     private var pairingSite:String?=null
     private var selected=0
+    private val handler=Handler(Looper.getMainLooper())
+    private var visible=false
+    private val periodic=object:Runnable{
+        override fun run(){
+            if(!visible)return
+            if(!busy)load()
+            handler.postDelayed(this,15000)
+        }
+    }
     override fun onCreate(savedInstanceState:Bundle?){
         val dark=Appearance.isDark(this)
         setTheme(if(dark)R.style.Theme_BlueIT_Dark else R.style.Theme_BlueIT_Light)
@@ -61,8 +72,9 @@ class MasterActivity:Activity(){
         val raw=PairingUi.result(requestCode,resultCode,data)?:return
         if(target!=null)PairingUi.accept(this,target,vault,raw){load()}
     }
-    override fun onResume(){super.onResume();load()}
-    override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
+    override fun onResume(){super.onResume();visible=true;load();handler.removeCallbacks(periodic);handler.postDelayed(periodic,15000)}
+    override fun onPause(){visible=false;handler.removeCallbacks(periodic);super.onPause()}
+    override fun onDestroy(){handler.removeCallbacks(periodic);worker.shutdownNow();super.onDestroy()}
     private fun adminKey(s:Site){
         val input=EditText(this).apply{hint="64 Hex-Zeichen";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD}
         val dialog=AlertDialog.Builder(this).setTitle("Admin-Schlüssel · Haus "+s.id)

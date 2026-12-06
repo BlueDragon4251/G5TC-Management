@@ -238,7 +238,6 @@ func (m *manager) failopen(lm map[string]lease){
  m.last=map[string]bool{}
 }
 func (m *manager) tick() {
- if m.cluster!=nil { _=m.peerFirewall();_=m.cluster.refresh() }
  m.mu.Lock();defer m.mu.Unlock()
  lm,e:=m.leaseMap()
  if e!=nil{m.failopen(nil);return}
@@ -400,7 +399,10 @@ func serve(c config)error{
  m.seen=map[string]time.Time{}
  var e2 error
  m.cluster,e2=openCluster(c,m.devices);if e2!=nil{return e2}
- if m.cluster!=nil{go m.servePeer()}
+ if m.cluster!=nil{
+  go m.servePeer()
+  go func(){for{_=m.peerFirewall();_=m.cluster.refresh();time.Sleep(10*time.Second)}}()
+ }
  // Self-service is still LAN-only. Peer service is separate and opt-in.
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.Gateway.String(),port));if e!=nil{return e}

@@ -2,6 +2,11 @@ package main
 
 import (
  "net/netip"
+ "net/http"
+ "net/http/httptest"
+ "encoding/json"
+ "os"
+ "path/filepath"
  "strings"
  "testing"
  "time"
@@ -47,4 +52,53 @@ func TestPeerConfigRejectsPublicAddress(t *testing.T){
  p:=peerConfig{LocalIP:"100.64.1.1",PeerIP:"100.64.1.2",PeerPin:strings.Repeat("ab",32),SharedKey:strings.Repeat("cd",32)}
  if !p.valid(){t.Fatal("valid rejected")}
  p.PeerIP="8.8.8.8";if p.valid(){t.Fatal("public endpoint allowed")}
+}
+
+func TestRoamProjectionKnownMACWithoutAppVisit(t *testing.T){
+ hash:=digest("sample")
+ mac:="02:00:00:00:00:11"
+ now:=time.Now()
+ r:=registry{hash:{Bindings:map[string]string{"2":mac},PauseUntil:now.Unix()+60}}
+ lm:=map[string]lease{mac:{MAC:mac,IP:netip.MustParseAddr("192.168.8.100")}}
+ d,p:=projectRegistry(r,"1",lm,now)
+ if len(d)!=1||d[mac].TokenHash!=hash||!p[mac].After(now){t.Fatal(d,p)}
+ d,_=projectRegistry(r,"1",nil,now)
+ if len(d)!=0{t.Fatal("unobserved candidate projected")}
+}
+func TestRoamProjectionExplicitSiteMAC(t *testing.T){
+ hash:=digest("sample")
+ old:="02:00:00:00:00:11";newMAC:="02:00:00:00:00:12"
+ r:=registry{hash:{Bindings:map[string]string{"2":old,"1":newMAC}}}
+ lm:=map[string]lease{old:{MAC:old,IP:netip.MustParseAddr("192.168.8.100")}}
+ d,_:=projectRegistry(r,"1",lm,time.Now())
+ if len(d)!=1||d[newMAC].TokenHash!=hash{t.Fatal(d)}
+ if _,ok:=d[old];ok{t.Fatal("replaced binding still present")}
+}
+func TestRegistryAuthorityPersistsRemoval(t *testing.T){
+ h:=digest("sample")
+ c:=&cluster{house:"2",records:registry{h:{Bindings:map[string]string{"2":"02:00:00:00:00:11"}}},path:filepath.Join(t.TempDir(),"registry.json")}
+ r,e:=c.authority(roamRequest{House:"1",Hash:h,MAC:"02:00:00:00:00:12",Action:"visit"})
+ if e!=nil||len(r[h].Bindings)!=2{t.Fatal(r,e)}
+ if _,e=c.authority(roamRequest{House:"2",ID:deviceID(h),Action:"remove"});e!=nil{t.Fatal(e)}
+ b,e:=os.ReadFile(c.path);if e!=nil{t.Fatal(e)}
+ var disk registry
+ if json.Unmarshal(b,&disk)!=nil||len(disk)!=0{t.Fatal("removed device resurrected")}
+}
+func TestPeerRejectsUntrustedSourceAndToken(t *testing.T){
+ secret:=strings.Repeat("cd",32)
+ m:=&manager{cluster:&cluster{house:"2",cfg:peerConfig{PeerIP:"100.64.1.1",SharedKey:secret},records:registry{}}}
+ for _,x:=range []struct{ip,token string}{
+  {"100.64.1.3:1234",secret},{"100.64.1.1:1234",strings.Repeat("ab",32)},
+ }{
+  r:=httptest.NewRequest(http.MethodPost,peerPath,strings.NewReader("{\"Op\":\"registry\"}"))
+  r.RemoteAddr=x.ip;r.Header.Set("Authorization","Bearer "+x.token);r.Header.Set("Content-Type","application/json")
+  w:=httptest.NewRecorder();m.peerHandler(w,r);if w.Code!=403{t.Fatal(w.Code)}
+ }
+}
+func TestPeerRejectsWrongHouse(t *testing.T){
+ secret:=strings.Repeat("cd",32)
+ m:=&manager{cluster:&cluster{house:"2",cfg:peerConfig{PeerIP:"100.64.1.1",SharedKey:secret},records:registry{}}}
+ r:=httptest.NewRequest(http.MethodPost,peerPath,strings.NewReader("{\"Op\":\"registry\",\"Change\":{\"House\":\"2\",\"Action\":\"snapshot\"}}"))
+ r.RemoteAddr="100.64.1.1:1234";r.Header.Set("Authorization","Bearer "+secret);r.Header.Set("Content-Type","application/json")
+ w:=httptest.NewRecorder();m.peerHandler(w,r);if w.Code!=403{t.Fatal(w.Code)}
 }

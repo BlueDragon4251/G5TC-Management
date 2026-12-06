@@ -12,7 +12,6 @@ import (
  "encoding/hex"
  "encoding/json"
  "errors"
- "fmt"
  "io"
  "log"
  "net"
@@ -37,6 +36,7 @@ type peerRequest struct { Op string; Change roamRequest; Manage manageRequest }
 type peerReply struct { Registry registry; Router *routerView; Error string }
 type cluster struct {
  mu sync.Mutex
+ opMu sync.Mutex
  cfg peerConfig
  house string
  path string
@@ -209,12 +209,15 @@ func (c *cluster) authority(q roamRequest)(registry,error){
  return copyRegistry(c.records),nil
 }
 func (c *cluster) transact(q roamRequest)error{
- c.mu.Lock();defer c.mu.Unlock()
  if q.House!=c.house{return errors.New("wrong local house")}
- if c.house==hubHouse{_,e:=c.authority(q);return e}
+ if c.house==hubHouse{c.mu.Lock();defer c.mu.Unlock();_,e:=c.authority(q);return e}
+ // Serialize writes and snapshots, but never block local DNS state reads on
+ // network I/O. Only hold the state mutex while committing a validated cache.
+ c.opMu.Lock();defer c.opMu.Unlock()
  reply,e:=c.call(peerRequest{Op:"registry",Change:q},8*time.Second)
  if e!=nil{return e}
  if e=validateRegistry(reply.Registry);e!=nil{return errors.New("invalid registry from peer")}
+ c.mu.Lock();defer c.mu.Unlock()
  if !reflect.DeepEqual(reply.Registry,c.records){
   if e=c.persist(reply.Registry);e!=nil{return errors.New("could not save registry cache")}
   c.records=reply.Registry
@@ -301,22 +304,25 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
  default:jsonOut(w,404,peerReply{Error:"unsupported peer operation"})
  }
 }
-func (m *manager) projectLocked(lm map[string]lease){
- if m.cluster==nil{return}
- r:=m.cluster.snapshot()
+func projectRegistry(r registry,house string,lm map[string]lease,now time.Time)(map[string]device,map[string]time.Time){
  desired:=map[string]device{};pauses:=map[string]time.Time{}
- now:=time.Now()
  for hash,rec:=range r{
-  mac:=rec.Bindings[m.c.House]
+  mac:=rec.Bindings[house]
   if mac==""{
-   mac=rec.Bindings[otherHouse(m.c.House)]
-   owner,ambiguous:=bindingOwner(r,m.c.House,mac)
+   mac=rec.Bindings[otherHouse(house)]
+   owner,ambiguous:=bindingOwner(r,house,mac)
    if _,ok:=lm[mac];!ok||ambiguous||owner!=hash{continue}
   }
   desired[mac]=device{TokenHash:hash}
   until:=time.Unix(rec.PauseUntil,0)
   if until.After(now)&&until.Before(now.Add(3601*time.Second)){pauses[mac]=until}
  }
+ return desired,pauses
+}
+func (m *manager) projectLocked(lm map[string]lease){
+ if m.cluster==nil{return}
+ now:=time.Now()
+ desired,pauses:=projectRegistry(m.cluster.snapshot(),m.c.House,lm,now)
  for mac,d:=range m.devices{
   next,ok:=desired[mac]
   if !ok||next.TokenHash!=d.TokenHash||(pauses[mac].After(now)&&!m.paused[mac].After(now)){
