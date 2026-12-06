@@ -41,13 +41,13 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.1.1"
+ version = "0.2.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
-type view struct { House string; State string; Healthy bool; Registered bool; Paired bool; Authorized bool; Remaining int; Legacy bool }
+type view struct { House string; State string; Healthy bool; Registered bool; Paired bool; Authorized bool; Remaining int; Legacy bool; PeerHouse string; PeerPin string; Sync string }
 type adminView struct { House string; Healthy bool; Devices []adminDevice }
-type adminDevice struct { MAC string; State string; Remaining int }
+type adminDevice struct { MAC string; State string; Remaining int; ID string; IP string; LastSeen int64; Present bool }
 type request struct { Seconds int; MAC string; Action string }
 type lease struct { MAC string; IP netip.Addr }
 type runner func(string,...string)(string,error)
@@ -62,6 +62,9 @@ type manager struct {
  run runner
  path string
  adminHash string
+ cluster *cluster
+ seen map[string]time.Time
+ management sync.Mutex
 }
 func runCommand(name string,args ...string)(string,error){
  ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second);defer cancel()
@@ -235,9 +238,12 @@ func (m *manager) failopen(lm map[string]lease){
  m.last=map[string]bool{}
 }
 func (m *manager) tick() {
+ if m.cluster!=nil { _=m.peerFirewall();_=m.cluster.refresh() }
  m.mu.Lock();defer m.mu.Unlock()
  lm,e:=m.leaseMap()
  if e!=nil{m.failopen(nil);return}
+ m.projectLocked(lm)
+ m.observeLocked(lm)
  // The existing tested v0.2 probe checks UDP AND TCP. No DNS forwarding loop.
  if m.cmd(ad+"/dnsprobe",m.c.Gateway.String()+":5354")!=nil||
     m.cmd(ad+"/dnsprobe","["+m.c.V6.String()+"%"+iface+"]:5354")!=nil||
@@ -268,7 +274,14 @@ func (m *manager) state(mac string)(string,int){
 }
 func (m *manager) selfView(l lease,token string)view{
  d,ok:=m.devices[l.MAC];s,n:=m.state(l.MAC)
- return view{m.c.House,s,m.fresh(),ok,ok,!ok||authorized(d.TokenHash,token),n,m.legacy(l)}
+ v:=view{House:m.c.House,State:s,Healthy:m.fresh(),Registered:ok,Paired:ok,Authorized:!ok||authorized(d.TokenHash,token),Remaining:n,Legacy:m.legacy(l)}
+ if m.cluster!=nil{
+  v.PeerHouse=otherHouse(m.c.House);v.PeerPin=m.cluster.cfg.PeerPin;v.Sync=m.cluster.syncState()
+  if !ok&&validToken(token)&&m.cluster.has(digest(token)){
+   v.Registered=true;v.Paired=true;v.State="sync_pending"
+  }
+ }
+ return v
 }
 func jsonOut(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
 func problem(w http.ResponseWriter,status int,msg string){jsonOut(w,status,map[string]string{"Error":msg})}
@@ -308,24 +321,31 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
  // No browser API / CORS; explicit header is required even for reads.
  if r.Header.Get("Origin")!=""||r.Header.Get("X-Home-Protect")!="1"{problem(w,403,"native client required");return}
  if r.Method!="GET"&&r.Method!="POST"{problem(w,405,"method");return}
- m.mu.Lock();defer m.mu.Unlock()
  l,e:=m.peer(r);if e!=nil{problem(w,403,"local Wi-Fi and a matching DHCP lease required");return}
  token:=bearer(r)
  if strings.HasPrefix(r.URL.Path,"/v1/admin"){
   if !authorized(m.adminHash,token){problem(w,401,"admin token required");return}
-  if r.URL.Path=="/v1/admin"&&r.Method=="GET"{
-   v:=adminView{House:m.c.House,Healthy:m.fresh(),Devices:[]adminDevice{}}
-   for mac:=range m.devices{s,n:=m.state(mac);v.Devices=append(v.Devices,adminDevice{mac,s,n})};jsonOut(w,200,v);return
-  }
-  if r.URL.Path=="/v1/admin/action"&&r.Method=="POST"{
+  switch{
+  case r.URL.Path=="/v1/admin"&&r.Method=="GET":
+   m.mu.Lock();v:=m.adminSnapshotLocked();m.mu.Unlock();jsonOut(w,200,v);return
+  case r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET":
+   jsonOut(w,200,m.fleet());return
+  case r.URL.Path=="/v1/admin/manage"&&r.Method=="POST":
+   var q manageRequest
+   if e:=readJSON(w,r,&q,2048);e!=nil{problem(w,400,"invalid management request");return}
+   if e:=m.manage(q,true);e!=nil{problem(w,409,e.Error());return}
+   jsonOut(w,200,map[string]bool{"OK":true});return
+  case r.URL.Path=="/v1/admin/action"&&r.Method=="POST":
    q,e:=decode(w,r);mac:=normalizeMAC(q.MAC)
    if e!=nil||mac==""{problem(w,400,"invalid request");return}
-   if _,ok:=m.devices[mac];!ok{problem(w,404,"unknown device");return}
-   if e=m.change(mac,q.Action,q.Seconds);e!=nil{problem(w,400,"action failed");return}
+   if e=m.deviceAction(mac,"",q.Action,q.Seconds);e!=nil{problem(w,409,e.Error());return}
    jsonOut(w,200,map[string]bool{"OK":true});return
+  default:problem(w,404,"not found");return
   }
-  problem(w,404,"not found");return
  }
+ if m.cluster!=nil{m.roamingSelf(w,r,l,token);return}
+ m.mu.Lock();defer m.mu.Unlock()
+ m.markSeen(l.MAC)
  if r.URL.Path=="/v1/self"&&r.Method=="GET"{jsonOut(w,200,m.selfView(l,token));return}
  if r.Method!="POST"{problem(w,404,"not found");return}
  q,e:=decode(w,r);if e!=nil||q.MAC!=""||q.Action!=""{problem(w,400,"invalid self request");return}
@@ -340,6 +360,7 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
    m.devices[l.MAC]=device{digest(token)}
    if e=m.save();e!=nil{delete(m.devices,l.MAC);problem(w,503,"could not save registration");return}
   }
+  m.markSeen(l.MAC)
  }else{
   if !exists{problem(w,409,"not enrolled");return}
   if e=m.change(l.MAC,action,q.Seconds);e!=nil{problem(w,400,"action failed");return}
@@ -376,7 +397,11 @@ func serve(c config)error{
  m:=&manager{c:c,devices:map[string]device{},paused:map[string]time.Time{},last:map[string]bool{},run:runCommand,path:base+"/companion.json",adminHash:digest(token)}
  if b,e:=os.ReadFile(m.path);e==nil{if e=json.Unmarshal(b,&m.devices);e!=nil{return e};if m.devices==nil{return errors.New("invalid registry")}}else if !os.IsNotExist(e){return e}
  for mac,d:=range m.devices{if normalizeMAC(mac)!=mac||len(d.TokenHash)!=64{return errors.New("invalid registry entry")}}
- // Bind both the LAN IP and incoming interface. No WAN or Tailscale listener.
+ m.seen=map[string]time.Time{}
+ var e2 error
+ m.cluster,e2=openCluster(c,m.devices);if e2!=nil{return e2}
+ if m.cluster!=nil{go m.servePeer()}
+ // Self-service is still LAN-only. Peer service is separate and opt-in.
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.Gateway.String(),port));if e!=nil{return e}
  defer ln.Close()
@@ -387,6 +412,13 @@ func serve(c config)error{
 }
 func main(){
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
+ if len(os.Args)==2&&os.Args[1]=="peer-config"{
+  c,e:=loadConfig();if e!=nil{log.Fatal(e)}
+  if e=configurePeer(c);e!=nil{log.Fatal(e)}
+  fmt.Println("Peer configuration saved. Restart the manager; no subnet routing was enabled.")
+  return
+ }
+ if len(os.Args)==2&&os.Args[1]=="peer-keygen"{t,e:=randomToken();if e!=nil{log.Fatal(e)};fmt.Println(t);return}
  if len(os.Args)==3&&os.Args[1]=="check-client"{
   c,e:=loadConfig();if e!=nil{log.Fatal(e)}
   if e=configureLeases(&c);e!=nil{log.Fatal(e)}
@@ -396,7 +428,7 @@ func main(){
   l,e:=m.identifyIP(ip);if e!=nil{log.Fatal(e)}
   fmt.Printf("client_verified=true ip=%s mac=%s legacy=%t\n",l.IP,l.MAC,m.legacy(l));return
  }
- if len(os.Args)!=2{log.Fatal("usage: g5tc-home-manager init|fingerprint|admin-token|serve|version|check-client IP")}
+ if len(os.Args)!=2{log.Fatal("usage: g5tc-home-manager init|fingerprint|admin-token|serve|version|check-client IP|peer-config|peer-keygen")}
  c,e:=loadConfig();if e!=nil{log.Fatal(e)}
  switch os.Args[1]{
  case "init":e=initialize(c)
