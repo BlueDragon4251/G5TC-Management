@@ -38,3 +38,7 @@ Home Manager 0.2.1 adds an opt-in, allowlisted, Master-only Tailscale HTTPS list
 ## Responsive refresh and remote reliability
 
 Home Manager 0.2.2 restores the exact remote-admin firewall hook immediately after a legacy S2S script operation. Master 0.5.1 separates background reads and mutations, keeps the last authenticated snapshot visibly stale on failures, updates volatile labels in place, and rebuilds tab controls only when their visible structure changes. Remote connect timeout is 15s; read-only fleet requests may retry once on transient network failures, never TLS/auth errors. Writes are never automatically repeated; after an ambiguous blacklist response the app reads the actual target state. Home Protect 0.5.2 no longer disables its controls during periodic reads. Existing credentials, signing and security rules are unchanged. Test actual mobile network behavior and GUI responsiveness on hardware.
+
+## AdGuard management
+
+Home Manager 0.3.0 and Master 0.6.0 add a dedicated per-house DNS tab using the existing authenticated HTTPS and private peer routes. Live statistics, bounded query-log search/pages, existing allow/block lists, curated catalog, rule editing with revision check and quick domain rules are supported. The original loopback AdGuard UI is not exposed or restarted. One-time root-only local credential setup is required using the packaged adguard-setup.sh. DNS settings are read-only for now; no unrestricted upstream or DHCP modifications. Home Protect remains 0.5.2. See router/README.md for installation and limitations.

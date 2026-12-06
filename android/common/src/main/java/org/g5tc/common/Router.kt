@@ -169,8 +169,8 @@ class RouterApi private constructor(
         }), null)
     }
     fun call(path: String, body: JSONObject? = null): JSONObject {
-        require(path in setOf("/v1/self", "/v1/self/enroll", "/v1/self/remove", "/v1/self/pause", "/v1/self/resume", "/v1/admin", "/v1/admin/action", "/v1/admin/fleet", "/v1/admin/manage"))
-        if(remote)require(path in setOf("/v1/admin/fleet","/v1/admin/manage")){"Fernzugriff nur für Master-Verwaltung."}
+        require(path in setOf("/v1/self", "/v1/self/enroll", "/v1/self/remove", "/v1/self/pause", "/v1/self/resume", "/v1/admin", "/v1/admin/action", "/v1/admin/fleet", "/v1/admin/manage", "/v1/admin/dns/read", "/v1/admin/dns/write"))
+        if(remote)require(path in setOf("/v1/admin/fleet","/v1/admin/manage","/v1/admin/dns/read","/v1/admin/dns/write")){"Fernzugriff nur für Master-Verwaltung."}
         // Bind to the selected Wi-Fi or VPN network. No redirects or HTTP proxy.
         val conn=network.openConnection(URL("https://"+endpoint+":"+(if(remote)"9445" else "9443")+path),Proxy.NO_PROXY) as HttpsURLConnection
         conn.sslSocketFactory=tls.socketFactory
@@ -186,7 +186,7 @@ class RouterApi private constructor(
         // LAN connections retain the normal hostname verifier.
         conn.instanceFollowRedirects = false
         conn.connectTimeout = if(remote)15000 else 4000
-        conn.readTimeout = when(path){"/v1/admin/manage"->145000;"/v1/admin/fleet"->if(remote)45000 else 30000;else->20000}
+        conn.readTimeout = when(path){"/v1/admin/manage","/v1/admin/dns/read","/v1/admin/dns/write"->145000;"/v1/admin/fleet"->if(remote)45000 else 30000;else->20000}
         conn.useCaches = false
         conn.setRequestProperty("X-Home-Protect", "1")
         conn.setRequestProperty("Authorization", "Bearer " + token)
@@ -205,7 +205,12 @@ class RouterApi private constructor(
             val result = input?.bufferedReader()?.use { it.readText() } ?: "{}"
             val json = JSONObject(result)
             if (code !in 200..299) throw RouterHttpException(code,json.optString("Error", "Router-Fehler " + code))
-            if (json.has("House") && json.getString("House") != site.id) throw IllegalStateException("Falscher Standort.")
+            val expectedHouse=if(path=="/v1/admin/dns/read"||path=="/v1/admin/dns/write"){
+                val target=body?.optString("House")?:error("DNS-Ziel fehlt")
+                require(Sites.all.any{it.id==target}){"Ungültiges DNS-Ziel"}
+                target
+            }else site.id
+            if (json.has("House") && json.getString("House") != expectedHouse) throw IllegalStateException("Falscher Standort.")
             return json
         } finally { conn.disconnect() }
     }

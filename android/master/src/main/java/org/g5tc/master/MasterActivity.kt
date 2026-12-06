@@ -66,7 +66,7 @@ class MasterActivity:Activity(){
         super.onCreate(savedInstanceState)
         vault=Vault(this);ui=BlueUi(this,dark);connector=MasterAccess(this,vault)
         pairingSite=savedInstanceState?.getString("pairingSite")
-        selected=(savedInstanceState?.getInt("page")?:0).coerceIn(0,3)
+        selected=(savedInstanceState?.getInt("page")?:0).coerceIn(0,4)
         val root=ui.root()
         scroll=root.parent as? ScrollView
         val header=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
@@ -86,7 +86,7 @@ class MasterActivity:Activity(){
         ui.add(root,syncStatus,8)
         body=ui.column();ui.add(root,body,8)
         render(force=true)
-        ui.add(root,ui.label("BlueIT · G5TC Master 0.5.1",12f,ui.muted),24)
+        ui.add(root,ui.label("BlueIT · G5TC Master 0.6.0",12f,ui.muted),24)
     }
     override fun onSaveInstanceState(outState:Bundle){
         outState.putString("pairingSite",pairingSite);outState.putInt("page",selected)
@@ -231,6 +231,7 @@ class MasterActivity:Activity(){
                 for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONArray("Manual")?.toString()))
             }
             2->for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("S2S")?.toString()))
+            4->{add(access);for(s in Sites.all)add(listOf(s.id,online(s.id)))}
             3->{
                 add(profileRevision);add(site?.id)
                 for(s in Sites.all){
@@ -257,7 +258,7 @@ class MasterActivity:Activity(){
         if(navPage!=selected){
             navPage=selected
             nav.removeAllViews()
-            nav.addView(ui.tabs(listOf("Start","Geräte","Netz","Router"),selected){go(it)})
+            nav.addView(ui.tabs(listOf("Start","Geräte","Netz","Router","DNS"),selected){go(it)})
         }
         writeControls.clear();dynamicLabels.clear()
         body.removeAllViews()
@@ -266,8 +267,27 @@ class MasterActivity:Activity(){
             1->devices()
             2->network()
             3->routers()
+            4->dnsPage()
         }
         scroll?.post{if(!isDestroyed&&!touching)scroll?.scrollTo(0,oldScroll)}
+    }
+    private fun dnsPage(){
+        section("DNS / ADGUARD HOME")
+        ui.add(body,ui.label("Statistiken, DNS-Anfragen, Filterlisten und eigene Regeln für den ausgewählten Router.",14f,ui.muted),5)
+        for(s in Sites.all){
+            val c=ui.card(highlight=online(s.id))
+            ui.add(c,ui.label("Haus "+s.id,20f,bold=true),0)
+            ui.add(c,ui.label(if(online(s.id))"Router erreichbar" else "Router derzeit nicht bestätigt",13f,if(online(s.id))ui.success else ui.muted),4)
+            addButton(c,"AdGuard verwalten",true,enabled=online(s.id)&&access!=null){openDns(s.id)}
+            ui.add(body,c)
+        }
+        addButton(body,"Router-Status aktualisieren"){load()}
+        ui.add(body,ui.label("Die Regeln wirken auf die vom jeweiligen Router über AdGuard gefilterten DNS-Anfragen. Andere Geräte werden nicht automatisch registriert.",12f,ui.muted),12)
+    }
+    private fun openDns(house:String){
+        val route=access?:return
+        startActivity(Intent(this,DnsActivity::class.java).putExtra("house",house)
+            .putExtra("source",route.site.id).putExtra("tailnet",route.tailnet))
     }
     private fun overview(){
         section("SYSTEMSTATUS / BEIDE STANDORTE")
@@ -289,6 +309,7 @@ class MasterActivity:Activity(){
                 val peer=when(row.optString("PeerState")){"connected"->"verbunden";"offline"->"offline";else->"nicht gekoppelt"}
                 ui.add(c,ui.label("Router-Abgleich: "+peer,14f,ui.muted),3)
                 addButton(c,"Netz verwalten"){go(2)}
+                addButton(c,"AdGuard verwalten"){openDns(s.id)}
             }else ui.add(c,ui.label(row?.optString("Error")?.takeIf{it.isNotBlank()}?:"Router-Profil einrichten",13f,ui.muted),8)
             ui.add(body,c)
         }

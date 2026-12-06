@@ -101,7 +101,9 @@ class BlueUi(private val activity:Activity,val dark:Boolean){
     fun tabs(labels:List<String>,selected:Int,choose:(Int)->Unit)=LinearLayout(activity).apply{
         orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
         labels.forEachIndexed{i,s->
-            addView(button(s,i==selected){choose(i)},LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(6)})
+            val tab=button(s,i==selected){choose(i)}
+            if(labels.size>=5){tab.textSize=12f;tab.setPadding(dp(3),dp(10),dp(3),dp(10));tab.minWidth=0;tab.minimumWidth=0}
+            addView(tab,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(if(labels.size>=5)4 else 6)})
         }
     }
     @Suppress("DEPRECATION")
