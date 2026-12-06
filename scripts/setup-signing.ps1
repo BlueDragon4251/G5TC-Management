@@ -18,7 +18,7 @@ New-Item -ItemType Directory -Path (Split-Path $KeyPath) -Force | Out-Null
 if (Test-Path $KeyPath) {
     Write-Host 'Existing key will be reused. No new key will be generated.'
 }
-$secure = Read-Host 'Keystore password (new key: at least 12 characters)' -AsSecureString
+$secure = Read-Host 'Keystore password (new key: at least 8 characters)' -AsSecureString
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 $cert = [IO.Path]::GetTempFileName()
 function Send-GhSecret([string]$Name,[string]$Value) {
@@ -39,7 +39,7 @@ function Send-GhSecret([string]$Name,[string]$Value) {
 }
 try {
     $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-    if ($password.Length -lt 12 -or $password -match '[\r\n]') { throw 'Password must be at least 12 characters, no line breaks.' }
+    if ($password.Length -lt 8 -or $password -match '[\r\n]') { throw 'Password must be at least 8 characters, no line breaks.' }
     $env:G5TC_KEYTOOL_PASS = $password
     if (!(Test-Path $KeyPath)) {
         & $keytool -genkeypair -storetype PKCS12 -keystore $KeyPath -alias $alias -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 10000 -dname 'CN=G5TC Management, O=G5TC Management' -storepass:env G5TC_KEYTOOL_PASS -keypass:env G5TC_KEYTOOL_PASS
