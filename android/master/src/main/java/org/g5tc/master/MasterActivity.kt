@@ -137,9 +137,11 @@ class MasterActivity:Activity(){
         "active"->"Schutz aktiv";"paused"->"Werbepause";"fallback"->"DNS-Ersatzbetrieb"
         "pending"->"Ausstehend";"off"->"Deaktiviert";else->"Unbekannt"
     }
-    private fun action(house:String,action:String,ip:String="",mac:String="",id:String="",seconds:Int=0,confirm:Boolean=false){
-        load(JSONObject().put("House",house).put("Action",action).put("IP",ip).put("MAC",mac)
-            .put("ID",id).put("Seconds",seconds).put("Confirm",confirm))
+    private fun action(house:String,action:String,ip:String="",mac:String="",id:String="",seconds:Int=0,confirm:Boolean=false,name:String=""){
+        val q=JSONObject().put("House",house).put("Action",action).put("IP",ip).put("MAC",mac)
+            .put("ID",id).put("Seconds",seconds).put("Confirm",confirm)
+        if(name.isNotEmpty())q.put("Name",name)
+        load(q)
     }
     private fun trackWrite(button:Button,enabled:Boolean=true):Button{
         writeControls.add(button to enabled)
@@ -232,6 +234,7 @@ class MasterActivity:Activity(){
             }
             2->for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("S2S")?.toString()))
             4->{add(access);for(s in Sites.all)add(listOf(s.id,online(s.id)))}
+            5->for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("WOL")?.toString()))
             3->{
                 add(profileRevision);add(site?.id)
                 for(s in Sites.all){
@@ -258,7 +261,7 @@ class MasterActivity:Activity(){
         if(navPage!=selected){
             navPage=selected
             nav.removeAllViews()
-            nav.addView(ui.tabs(listOf("Start","Geräte","Netz","Router","DNS"),selected){go(it)})
+            nav.addView(ui.tabs(listOf("Start","Geräte","Netz","Router","DNS","WOL"),selected){go(it)})
         }
         writeControls.clear();dynamicLabels.clear()
         body.removeAllViews()
@@ -268,8 +271,53 @@ class MasterActivity:Activity(){
             2->network()
             3->routers()
             4->dnsPage()
+            5->wolPage()
         }
         scroll?.post{if(!isDestroyed&&!touching)scroll?.scrollTo(0,oldScroll)}
+    }
+    private fun wolDialog(house:String,initialMac:String=""){
+        val fields=ui.column()
+        val name=EditText(this).apply{hint="Gerätename"}
+        val mac=EditText(this).apply{hint="00:11:22:33:44:55";setText(initialMac);inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
+        fields.addView(name);fields.addView(mac)
+        val d=AlertDialog.Builder(this).setTitle("WOL-Gerät · Haus "+house).setView(fields).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val n=name.text.toString().trim();val m=mac.text.toString().trim().lowercase()
+            if(n.isBlank()||n.codePointCount(0,n.length)>64){name.error="1–64 Zeichen";return@setOnClickListener}
+            if(!m.matches(Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}"))){mac.error="Ungültige MAC-Adresse";return@setOnClickListener}
+            d.dismiss();action(house,"wol-add",mac=m,name=n)
+        }}
+        d.show()
+    }
+    private fun wolPage(){
+        section("WAKE-ON-LAN")
+        ui.add(body,ui.label("Geräte im jeweiligen Heimnetz aufwecken. Ein gesendetes Magic Packet bestätigt keinen erfolgreichen Start.",13f,ui.muted),5)
+        addButton(body,"Geräteliste aktualisieren",true){load()}
+        for(s in Sites.all){
+            val w=fleet[s.id]?.optJSONObject("WOL");val c=ui.card(highlight=online(s.id))
+            ui.add(c,ui.label("Haus "+s.id,20f,bold=true),0)
+            if(!online(s.id)||w==null){
+                ui.add(c,ui.label("Router offline oder WOL-Update erforderlich.",13f,ui.muted),5)
+            }else if(w.optString("Error").isNotBlank()){
+                ui.add(c,ui.label(w.optString("Error"),13f,ui.warning),5)
+            }else{
+                addButton(c,"Gerät manuell hinzufügen",true,mutating=true){wolDialog(s.id)}
+                val devices=w.optJSONArray("Devices")
+                for(i in 0 until (devices?.length()?:0)){
+                    val row=devices!!.getJSONObject(i);val mac=row.getString("MAC");val name=row.getString("Name")
+                    ui.add(c,ui.label(name+" · "+mac,14f),12)
+                    addButton(c,"Aufwecken",true,mutating=true){confirm("Gerät aufwecken?",name+" · Haus "+s.id){action(s.id,"wol-wake",mac=mac,confirm=true)}}
+                    addButton(c,"Eintrag entfernen",danger=true,mutating=true){confirm("WOL-Eintrag entfernen?",name){action(s.id,"wol-remove",mac=mac)}}
+                }
+                val candidates=w.optJSONArray("Candidates")
+                if((candidates?.length()?:0)>0)addButton(c,"Aus DHCP-Geräten auswählen",mutating=true){
+                    val a=candidates!!
+                    val labels=Array(a.length()){i->val r=a.getJSONObject(i);r.getString("IP")+" · "+r.getString("MAC")}
+                    AlertDialog.Builder(this).setTitle("WOL-Fähigkeit am Gerät prüfen").setItems(labels){_,i->wolDialog(s.id,a.getJSONObject(i).getString("MAC"))}.setNegativeButton("Abbrechen",null).show()
+                }
+            }
+            ui.add(body,c)
+        }
     }
     private fun dnsPage(){
         section("DNS / ADGUARD HOME")
@@ -499,7 +547,7 @@ class MasterActivity:Activity(){
             ui.add(body,c)
         }
         addButton(body,"Router aktualisieren"){load()}
-        ui.add(body,ui.label("Lokaler Zugriff wird bevorzugt. Für Fernzugriff muss das Tailscale-VPN verbunden und dieses Handy auf dem Router freigegeben sein. Mobilfunk-Schreibfunktionen, WLAN, Backups und WOL folgen separat.",12f,ui.muted),14)
+        ui.add(body,ui.label("Lokaler Zugriff wird bevorzugt. Für Fernzugriff muss das Tailscale-VPN verbunden und dieses Handy auf dem Router freigegeben sein. Mobilfunk-Schreibfunktionen, WLAN und Backups folgen separat.",12f,ui.muted),14)
     }
     private fun readFleet(session:MasterSession):Map<String,JSONObject>{
         val all=session.api.call("/v1/admin/fleet").getJSONArray("Sites")
@@ -575,6 +623,7 @@ class MasterActivity:Activity(){
                 }
                 val confirmed=result?.let{verifiedBlacklist(change,it)}
                 when{
+                    writeFailure==null&&change.optString("Action")=="wol-wake"->actionNotice="Magic Packet gesendet. Gerätestart nicht bestätigt."
                     writeFailure==null&&confirmed==false->actionError="Router antwortete, aber der gewünschte Blacklist-Zustand ist nicht bestätigt."
                     writeFailure==null&&result==null->actionNotice="Änderung bestätigt; aktuelle Ansicht noch nicht abgeglichen."
                     writeFailure==null->actionNotice="Änderung bestätigt."

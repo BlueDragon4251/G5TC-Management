@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.4.2"
+ version = "0.5.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -67,6 +67,8 @@ type manager struct {
  seen map[string]time.Time
  management sync.Mutex
  dnsMu sync.Mutex
+ wolMu sync.Mutex
+ lastWOL time.Time
 }
 func runCommand(name string,args ...string)(string,error){
  ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second);defer cancel()
