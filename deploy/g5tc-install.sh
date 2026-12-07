@@ -188,12 +188,13 @@ put "$SRC/legacy/g5tc-boot-recovery.sh" /etc/g5tc-boot-recovery.sh 700
 BOOTLINE='/bin/sh /etc/g5tc-boot-recovery.sh --boot </dev/null >/dev/null 2>&1 &'
 if ! grep -Fxq "$BOOTLINE" /etc/rc.local; then
     if grep -Fq 'g5tc-boot-recovery.sh' /etc/rc.local; then fail "Conflicting recovery hook"; fi
-    [ "$(head -n 1 /etc/rc.local)" = '#!/bin/sh' ] || fail "Unexpected rc.local shebang"
+    # Vendor done invokes rc.local with sh; allow leading comments before its shebang.
+    [ "$(grep -Fxc '#!/bin/sh' /etc/rc.local)" -eq 1 ] || fail "Unexpected rc.local shebang"
     [ ! -e "$D/rc.local.before" ] || fail "Existing rc.local rollback copy"
     cp -p /etc/rc.local "$D/rc.local.before"
     chmod 600 "$D/rc.local.before"
     TMP=$(mktemp /etc/.g5tc-rc-local.XXXXXX)
-    awk -v line="$BOOTLINE" 'NR==1 {print; print line; next} {print}' /etc/rc.local > "$TMP"
+    awk -v line="$BOOTLINE" '{print} $0=="#!/bin/sh" {print line}' /etc/rc.local > "$TMP"
     if ! sh -n "$TMP"; then rm -f "$TMP"; fail "rc.local syntax"; fi
     chmod 700 "$TMP"; chown root:root "$TMP"
     mv "$TMP" /etc/rc.local
