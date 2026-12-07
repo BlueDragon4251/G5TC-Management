@@ -43,6 +43,8 @@ class MasterActivity:Activity(){
     private var failures=0
     private var notice:String?=null
     private var profileRevision=0
+    private val aliases by lazy{getSharedPreferences("local_device_aliases",MODE_PRIVATE)}
+    private var aliasRevision=0
     private var renderKey:List<Any?>?=null
     private var navPage=-1
     private var touching=false
@@ -66,7 +68,7 @@ class MasterActivity:Activity(){
         super.onCreate(savedInstanceState)
         vault=Vault(this);ui=BlueUi(this,dark);connector=MasterAccess(this,vault)
         pairingSite=savedInstanceState?.getString("pairingSite")
-        selected=(savedInstanceState?.getInt("page")?:0).coerceIn(0,4)
+        selected=(savedInstanceState?.getInt("page")?:0).coerceIn(0,5)
         val root=ui.root()
         scroll=root.parent as? ScrollView
         val header=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
@@ -217,6 +219,7 @@ class MasterActivity:Activity(){
     // those labels update in place. Stable polls never recreate buttons.
     private fun pageKey():List<Any?> = buildList {
         add(selected)
+        add(aliasRevision)
         when(selected){
             0->for(s in Sites.all){
                 val r=fleet[s.id];val n=r?.optJSONObject("S2S")
@@ -229,11 +232,12 @@ class MasterActivity:Activity(){
                     val d=entry.row
                     add(RefreshPolicy.deviceKey(id,where,entry.house,d.optString("MAC"),
                         d.optString("IP"),d.optString("State"),d.optBoolean("Present")))
+                    add(d.optString("Hostname"))
                 }
                 for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONArray("Manual")?.toString()))
             }
             2->for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("S2S")?.toString()))
-            4->{add(access);for(s in Sites.all)add(listOf(s.id,online(s.id)))}
+            4->{add(access);for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("TailDNS")?.toString()))}
             5->for(s in Sites.all)add(listOf(s.id,online(s.id),fleet[s.id]?.optJSONObject("WOL")?.toString()))
             3->{
                 add(profileRevision);add(site?.id)
@@ -275,9 +279,49 @@ class MasterActivity:Activity(){
         }
         scroll?.post{if(!isDestroyed&&!touching)scroll?.scrollTo(0,oldScroll)}
     }
-    private fun wolDialog(house:String,initialMac:String=""){
+    private fun companionId(house:String,mac:String):String?{
+        val rows=fleet[house]?.optJSONArray("Devices")?:return null
+        for(i in 0 until rows.length()){
+            val d=rows.optJSONObject(i)?:continue
+            if(d.optString("MAC").equals(mac,true))return d.optString("ID").takeIf{it.isNotBlank()}
+        }
+        return null
+    }
+    private fun macAliasKey(house:String,mac:String)="mac:"+house+":"+mac.lowercase(Locale.ROOT)
+    private fun aliasKey(house:String,mac:String,id:String?=null):String{
+        val identity=id?.takeIf{it.isNotBlank()}?:companionId(house,mac)
+        return if(identity!=null)"device:"+identity else macAliasKey(house,mac)
+    }
+    private fun localAlias(house:String,mac:String,id:String?=null):String{
+        return aliases.getString(aliasKey(house,mac,id),null)?.takeIf{it.isNotBlank()}
+            ?:aliases.getString(macAliasKey(house,mac),"").orEmpty()
+    }
+    private fun displayName(house:String,row:JSONObject,id:String?=null):String{
+        val mac=row.optString("MAC")
+        return localAlias(house,mac,id).ifBlank{row.optString("Hostname").ifBlank{row.optString("Name").ifBlank{mac}}}
+    }
+    private fun deviceDetails(row:JSONObject):String{
+        return listOf(row.optString("Hostname"),row.optString("IP"),row.optString("MAC")).filter{it.isNotBlank()}.distinct().joinToString(" · ")
+    }
+    private fun aliasDialog(house:String,row:JSONObject,id:String?=null){
+        val mac=row.optString("MAC");if(mac.isBlank())return
+        val input=EditText(this).apply{hint="Eigener Name (leer = automatisch)";setText(localAlias(house,mac,id))}
+        val d=AlertDialog.Builder(this).setTitle("Lokaler Gerätename").setMessage("Nur auf diesem Handy gespeichert. Der DHCP-Hostname bleibt unverändert.").setView(input)
+            .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val value=input.text.toString().trim()
+            if(value.codePointCount(0,value.length)>64||value.any{Character.isISOControl(it)}){input.error="Maximal 64 Zeichen ohne Steuerzeichen";return@setOnClickListener}
+            val edit=aliases.edit()
+            val key=aliasKey(house,mac,id);val fallback=macAliasKey(house,mac)
+            if(value.isBlank()){edit.remove(key);edit.remove(fallback)}
+            else{edit.putString(key,value);edit.putString(fallback,value)}
+            edit.apply();aliasRevision++;d.dismiss();render(force=true)
+        }}
+        d.show()
+    }
+    private fun wolDialog(house:String,initialMac:String="",initialName:String=""){
         val fields=ui.column()
-        val name=EditText(this).apply{hint="Gerätename"}
+        val name=EditText(this).apply{hint="Gerätename";setText(initialName)}
         val mac=EditText(this).apply{hint="00:11:22:33:44:55";setText(initialMac);inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
         fields.addView(name);fields.addView(mac)
         val d=AlertDialog.Builder(this).setTitle("WOL-Gerät · Haus "+house).setView(fields).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
@@ -304,20 +348,56 @@ class MasterActivity:Activity(){
                 addButton(c,"Gerät manuell hinzufügen",true,mutating=true){wolDialog(s.id)}
                 val devices=w.optJSONArray("Devices")
                 for(i in 0 until (devices?.length()?:0)){
-                    val row=devices!!.getJSONObject(i);val mac=row.getString("MAC");val name=row.getString("Name")
-                    ui.add(c,ui.label(name+" · "+mac,14f),12)
+                    val row=devices!!.getJSONObject(i);val mac=row.getString("MAC");val name=displayName(s.id,row)
+                    ui.add(c,ui.label(name,16f,bold=true),12)
+                    ui.add(c,ui.label(deviceDetails(row),12f,ui.muted),3)
+                    addButton(c,"Lokalen Namen ändern"){aliasDialog(s.id,row)}
                     addButton(c,"Aufwecken",true,mutating=true){confirm("Gerät aufwecken?",name+" · Haus "+s.id){action(s.id,"wol-wake",mac=mac,confirm=true)}}
                     addButton(c,"Eintrag entfernen",danger=true,mutating=true){confirm("WOL-Eintrag entfernen?",name){action(s.id,"wol-remove",mac=mac)}}
                 }
                 val candidates=w.optJSONArray("Candidates")
                 if((candidates?.length()?:0)>0)addButton(c,"Aus DHCP-Geräten auswählen",mutating=true){
                     val a=candidates!!
-                    val labels=Array(a.length()){i->val r=a.getJSONObject(i);r.getString("IP")+" · "+r.getString("MAC")}
-                    AlertDialog.Builder(this).setTitle("WOL-Fähigkeit am Gerät prüfen").setItems(labels){_,i->wolDialog(s.id,a.getJSONObject(i).getString("MAC"))}.setNegativeButton("Abbrechen",null).show()
+                    val labels=Array(a.length()){i->val r=a.getJSONObject(i);displayName(s.id,r)+" · "+r.optString("IP")}
+                    AlertDialog.Builder(this).setTitle("WOL-Fähigkeit am Gerät prüfen").setItems(labels){_,i->val r=a.getJSONObject(i);wolDialog(s.id,r.getString("MAC"),displayName(s.id,r))}.setNegativeButton("Abbrechen",null).show()
                 }
             }
             ui.add(body,c)
         }
+    }
+    private fun tailDNSDialog(house:String){
+        val input=EditText(this).apply{hint="100.x.x.x";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
+        val d=AlertDialog.Builder(this).setTitle("Tailscale-DNS freigeben · Haus "+house)
+            .setMessage("Nur die Tailscale-IPv4 eines eigenen autorisierten Geräts. DNS-Einstellungen im Tailnet werden nicht verändert.")
+            .setView(input).setNegativeButton("Abbrechen",null).setPositiveButton("Freigeben",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val value=input.text.toString().trim()
+            if(!TailnetIPv4.valid(value)){input.error="Gültige Tailscale-IPv4 erforderlich";return@setOnClickListener}
+            d.dismiss();action(house,"taildns-add",ip=value,confirm=true)
+        }}
+        d.show()
+    }
+    private fun tailDNSCard(house:String,c:LinearLayout){
+        val t=fleet[house]?.optJSONObject("TailDNS")?:return
+        ui.add(c,ui.brand("TAILSCALE / DNS-FERNSCHUTZ"),14)
+        val state=t.optString("State")
+        val label=when(state){
+            "ready"->"Router-DNS bereit · Client-Test erforderlich"
+            "disabled"->"Deaktiviert"
+            "dns_unhealthy"->"AdGuard nicht erreichbar"
+            "pending"->"Prüfung ausstehend"
+            else->"Firewall nicht bestätigt"
+        }
+        ui.add(c,ui.label(label,14f,if(state=="ready")ui.success else ui.muted),4)
+        ui.add(c,ui.label(t.optString("Address")+" · TCP/UDP 53",13f,ui.muted),4)
+        addButton(c,"Tailscale-Gerät freigeben",mutating=true,enabled=online(house)&&access!=null){tailDNSDialog(house)}
+        val allowed=t.optJSONArray("Allowed")
+        for(i in 0 until (allowed?.length()?:0)){
+            val ip=allowed!!.getString(i)
+            ui.add(c,ui.label(ip,13f),7)
+            addButton(c,"DNS-Freigabe entfernen",danger=true,mutating=true){confirm("DNS-Freigabe entziehen?","Gerät muss vorher einen anderen DNS-Server verwenden können."){action(house,"taildns-remove",ip=ip,confirm=true)}}
+        }
+        ui.add(c,ui.label("Tailscale-DNS erst nach Tests im Admin-Portal einstellen. Geräte ohne Freigabe dürfen diesen Server nicht als globalen DNS verwenden.",12f,ui.muted),8)
     }
     private fun dnsPage(){
         section("DNS / ADGUARD HOME")
@@ -327,6 +407,7 @@ class MasterActivity:Activity(){
             ui.add(c,ui.label("Haus "+s.id,20f,bold=true),0)
             ui.add(c,ui.label(if(online(s.id))"Router erreichbar" else "Router derzeit nicht bestätigt",13f,if(online(s.id))ui.success else ui.muted),4)
             addButton(c,"AdGuard verwalten",true,enabled=online(s.id)&&access!=null){openDns(s.id)}
+            if(online(s.id))tailDNSCard(s.id,c)
             ui.add(body,c)
         }
         addButton(body,"Router-Status aktualisieren"){load()}
@@ -399,9 +480,9 @@ class MasterActivity:Activity(){
             for((id,where,entry)in matching){
                 val d=entry.row;val state=d.optString("State")
                 val c=ui.card(highlight=d.optBoolean("Present")&&where!=null)
-                ui.add(c,ui.label(d.optString("MAC"),17f,bold=true),0)
-                val ip=d.optString("IP")
-                ui.add(c,ui.label(if(ip.isBlank())"Keine aktuelle IPv4-Zuordnung" else ip,13f,ui.muted),4)
+                ui.add(c,ui.label(displayName(entry.house,d,id),17f,bold=true),0)
+                ui.add(c,ui.label(deviceDetails(d),13f,ui.muted),4)
+                addButton(c,"Lokalen Namen ändern"){aliasDialog(entry.house,d,id)}
                 val location=if(where==null)"Standort nicht bestätigt" else if(d.optBoolean("Present"))"Kürzlich in Haus "+where+" erkannt" else "Zuletzt in Haus "+where+" gesehen"
                 ui.add(c,ui.label(location,13f,ui.muted),4)
                 dynamic(c,14f,if(state=="active")ui.success else ui.warning,true,8){
@@ -624,6 +705,7 @@ class MasterActivity:Activity(){
                 val confirmed=result?.let{verifiedBlacklist(change,it)}
                 when{
                     writeFailure==null&&change.optString("Action")=="wol-wake"->actionNotice="Magic Packet gesendet. Gerätestart nicht bestätigt."
+                    writeFailure==null&&change.optString("Action").startsWith("taildns-")->actionNotice="DNS-Freigabe verarbeitet. Router-Status und Client-DNS prüfen."
                     writeFailure==null&&confirmed==false->actionError="Router antwortete, aber der gewünschte Blacklist-Zustand ist nicht bestätigt."
                     writeFailure==null&&result==null->actionNotice="Änderung bestätigt; aktuelle Ansicht noch nicht abgeglichen."
                     writeFailure==null->actionNotice="Änderung bestätigt."
