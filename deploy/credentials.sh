@@ -98,9 +98,9 @@ agent)
         fail "Cannot capture running agent credential for rollback"
     [ -s "$WORK/old.password" ] || fail "Empty running agent credential"
     TTY=$(stty -g)
-    printf 'New ZTE agent password (16-64 characters; letters, digits, ._~!@%%+=-): '
+    printf 'New ZTE agent password (8-64 characters; letters, digits, ._~!@#%%+=-): '
     stty -echo; IFS= read -r A; stty "$TTY"; printf '\n'
-    printf '%s\n' "$A" | grep -Eq '^[A-Za-z0-9._~!@%+=-]{16,64}$' || fail "Invalid password"
+    printf '%s\n' "$A" | grep -Eq '^[A-Za-z0-9._~!@#%+=-]{8,64}$' || fail "Invalid password"
     printf 'Repeat new agent password: '
     stty -echo; IFS= read -r B; stty "$TTY"; printf '\n'
     [ "$A" = "$B" ] || fail "Passwords differ"
