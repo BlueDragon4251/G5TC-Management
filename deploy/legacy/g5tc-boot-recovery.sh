@@ -19,7 +19,7 @@ TSCLI=/data/tailscale/tailscale_1.106.4_arm64/tailscale
 SOCK=/tmp/g5tc-tailscaled.sock
 TS=
 web_enabled() { [ -n "$VIP" ] && "$BIN" web-status 2>/dev/null | grep -qx 'standard_https=true'; }
-remote_enabled() { [ -s /data/g5tc-deploy/remote-enabled ]; }
+remote_enabled() { [ -f /data/g5tc-deploy/remote-enabled ]; }
 
 mkdir "$LOCK" 2>/dev/null || exit 0
 trap 'rmdir "$LOCK"' EXIT
