@@ -293,8 +293,7 @@ class MasterActivity:Activity(){
         return if(identity!=null)"device:"+identity else macAliasKey(house,mac)
     }
     private fun localAlias(house:String,mac:String,id:String?=null):String{
-        return aliases.getString(aliasKey(house,mac,id),null)?.takeIf{it.isNotBlank()}
-            ?:aliases.getString(macAliasKey(house,mac),"").orEmpty()
+        return aliases.getString(aliasKey(house,mac,id),"").orEmpty()
     }
     private fun displayName(house:String,row:JSONObject,id:String?=null):String{
         val mac=row.optString("MAC")
@@ -312,9 +311,9 @@ class MasterActivity:Activity(){
             val value=input.text.toString().trim()
             if(value.codePointCount(0,value.length)>64||value.any{Character.isISOControl(it)}){input.error="Maximal 64 Zeichen ohne Steuerzeichen";return@setOnClickListener}
             val edit=aliases.edit()
-            val key=aliasKey(house,mac,id);val fallback=macAliasKey(house,mac)
-            if(value.isBlank()){edit.remove(key);edit.remove(fallback)}
-            else{edit.putString(key,value);edit.putString(fallback,value)}
+            val key=aliasKey(house,mac,id)
+            if(value.isBlank())edit.remove(key)
+            else edit.putString(key,value)
             edit.apply();aliasRevision++;d.dismiss();render(force=true)
         }}
         d.show()
@@ -359,7 +358,7 @@ class MasterActivity:Activity(){
                 if((candidates?.length()?:0)>0)addButton(c,"Aus DHCP-Geräten auswählen",mutating=true){
                     val a=candidates!!
                     val labels=Array(a.length()){i->val r=a.getJSONObject(i);displayName(s.id,r)+" · "+r.optString("IP")}
-                    AlertDialog.Builder(this).setTitle("WOL-Fähigkeit am Gerät prüfen").setItems(labels){_,i->val r=a.getJSONObject(i);wolDialog(s.id,r.getString("MAC"),displayName(s.id,r))}.setNegativeButton("Abbrechen",null).show()
+                    AlertDialog.Builder(this).setTitle("WOL-Fähigkeit am Gerät prüfen").setItems(labels){_,i->val r=a.getJSONObject(i);wolDialog(s.id,r.getString("MAC"),r.optString("Hostname").ifBlank{r.getString("MAC")})}.setNegativeButton("Abbrechen",null).show()
                 }
             }
             ui.add(body,c)
