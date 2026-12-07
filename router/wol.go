@@ -15,8 +15,8 @@ import (
 )
 
 const wolPath = base + "/wol-devices.json"
-type wolDevice struct { MAC string; Name string }
-type wolCandidate struct { MAC string; IP string }
+type wolDevice struct { MAC string; Name string; Hostname string; IP string }
+type wolCandidate struct { MAC string; IP string; Hostname string }
 type wolView struct { Devices []wolDevice; Candidates []wolCandidate; Error string }
 
 func validWOLName(s string) bool {
@@ -63,9 +63,10 @@ func sendWOL(c config,mac string)error{
 func (m *manager) wolStatus()*wolView{
  v:=&wolView{Devices:[]wolDevice{},Candidates:[]wolCandidate{}}
  records,e:=readWOL(wolPath);if e!=nil{v.Error="WOL registry unavailable";return v}
- for mac,name:=range records{v.Devices=append(v.Devices,wolDevice{mac,name})}
+ lm,_:=m.leaseMap()
+ for mac,name:=range records{d:=wolDevice{MAC:mac,Name:name};if l,ok:=lm[mac];ok{d.Hostname=l.Hostname;d.IP=l.IP.String()};v.Devices=append(v.Devices,d)}
  sort.Slice(v.Devices,func(i,j int)bool{return v.Devices[i].MAC<v.Devices[j].MAC})
- if lm,e:=m.leaseMap();e==nil{for mac,l:=range lm{if _,ok:=records[mac];!ok{v.Candidates=append(v.Candidates,wolCandidate{mac,l.IP.String()})}}}
+ for mac,l:=range lm{if _,ok:=records[mac];!ok{v.Candidates=append(v.Candidates,wolCandidate{mac,l.IP.String(),l.Hostname})}}
  sort.Slice(v.Candidates,func(i,j int)bool{return v.Candidates[i].MAC<v.Candidates[j].MAC})
  return v
 }

@@ -47,9 +47,9 @@ type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
 type view struct { House string; State string; Healthy bool; Registered bool; Paired bool; Authorized bool; Remaining int; Legacy bool; PeerHouse string; PeerPin string; Sync string }
 type adminView struct { House string; Healthy bool; Devices []adminDevice }
-type adminDevice struct { MAC string; State string; Remaining int; ID string; IP string; LastSeen int64; Present bool }
+type adminDevice struct { MAC string; State string; Remaining int; ID string; IP string; LastSeen int64; Present bool; Hostname string `json:",omitempty"` }
 type request struct { Seconds int; MAC string; Action string }
-type lease struct { MAC string; IP netip.Addr }
+type lease struct { MAC string; IP netip.Addr; Hostname string }
 type runner func(string,...string)(string,error)
 type manager struct {
  mu sync.Mutex
@@ -69,6 +69,7 @@ type manager struct {
  dnsMu sync.Mutex
  wolMu sync.Mutex
  lastWOL time.Time
+ tailDNSState string // protected by management
 }
 func runCommand(name string,args ...string)(string,error){
  ctx,cancel:=context.WithTimeout(context.Background(),4*time.Second);defer cancel()
@@ -144,7 +145,8 @@ func parseLeases(s string, now int64, c config)map[string]lease{
   mac:=normalizeMAC(f[1]);ip,e:=netip.ParseAddr(f[2]);if mac==""||e!=nil||!validIP(c,ip){continue}
   if old,ok:=byMAC[mac];ok&&old.IP!=ip{bad[mac]=true}
   if old,ok:=byIP[ip];ok&&old!=mac{bad[old]=true;bad[mac]=true}
-  byIP[ip]=mac;byMAC[mac]=lease{mac,ip}
+  hostname:="";if len(f)>3{hostname=cleanHostname(f[3])}
+  byIP[ip]=mac;byMAC[mac]=lease{MAC:mac,IP:ip,Hostname:hostname}
  }
  for mac:=range bad{delete(byMAC,mac)}
  return byMAC
@@ -426,6 +428,7 @@ func serve(c config)error{
  // service, DNS worker, peer listener or remote Master.
  go m.serveWeb()
  go webACMELoop()
+ go m.tailDNSLoop()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)

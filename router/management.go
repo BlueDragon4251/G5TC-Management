@@ -38,6 +38,7 @@ type routerView struct {
  MemoryAvailable string
  Error string
  WOL *wolView `json:",omitempty"`
+ TailDNS *tailDNSView `json:",omitempty"`
 }
 type fleetView struct { Sites []routerView }
 type manageRequest struct { House string; Action string; IP string; MAC string; ID string; Seconds int; Confirm bool; Name string `json:",omitempty"` }
@@ -88,6 +89,7 @@ func (m *manager) localRouter()routerView{
 func (m *manager) fleet()fleetView{
  local:=m.localRouter()
  local.WOL=m.wolStatus()
+ local.TailDNS=m.tailDNSStatus()
  remote:=routerView{House:otherHouse(m.c.House),Devices:[]adminDevice{},Manual:[]string{},Error:"Partnerrouter noch nicht gekoppelt"}
  if m.cluster!=nil{
   reply,e:=m.cluster.call(peerRequest{Op:"fleet-wol"},12*time.Second)
@@ -121,6 +123,7 @@ func (m *manager) manage(q manageRequest,allowRemote bool)error{
   return m.deviceAction("",q.ID,strings.TrimPrefix(q.Action,"device-"),q.Seconds)
  }
  m.management.Lock();defer m.management.Unlock()
+ if strings.HasPrefix(q.Action,"taildns-"){return m.manageTailDNSLocked(q)}
  if strings.HasPrefix(q.Action,"s2s-"){
   v:=m.s2sStatus();if !v.Installed||v.Error!=""{return errors.New("S2S status or site mapping invalid")}
   action:=strings.TrimPrefix(q.Action,"s2s-")
@@ -148,6 +151,7 @@ func (m *manager) manage(q manageRequest,allowRemote bool)error{
   e:=runManagement(s2sPath,args...)
   if m.cluster!=nil{_ = m.peerFirewall()}
   m.restoreRemoteLocked()
+  m.reconcileTailDNSLocked()
   return e
  }
  if strings.HasPrefix(q.Action,"manual-"){
