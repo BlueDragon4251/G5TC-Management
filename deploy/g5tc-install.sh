@@ -98,7 +98,7 @@ V6=$(ip -6 addr show dev br-lan | awk '$1=="inet6"&&$2~/^fe80:/{sub(/\/.*/,"",$2
 if [ ! -e "$AG/AdGuardHome.yaml" ]; then
     sh "$SRC/adguard-first-run.sh" "$GW" "$V6"
 fi
-grep -Fq "$GW" "$AG/AdGuardHome.yaml" && grep -Fq "$V6" "$AG/AdGuardHome.yaml" || fail "AdGuard config not bound to target addresses; inspect locally"
+grep -Fq "$GW" "$AG/AdGuardHome.yaml" && grep -Fq "$V6%br-lan" "$AG/AdGuardHome.yaml" || fail "AdGuard config not bound to target addresses; inspect locally"
 if [ ! -e "$AB/ipv6" ]; then printf '%s\n' "$V6" > "$AB/ipv6"; fi
 [ "$(cat "$AB/ipv6")" = "$V6" ] || fail "IPv6 binding differs"
 if [ ! -e "$AB/site" ]; then "$AB/adblock.sh" install "$HOUSE"; fi
