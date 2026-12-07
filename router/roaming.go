@@ -294,8 +294,8 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
   if e!=nil{jsonOut(w,409,peerReply{Error:e.Error()});return}
   if q.Change.Action!="snapshot"{m.projectNow()}
   jsonOut(w,200,peerReply{Registry:reg})
- case "fleet":
-  v:=m.localRouter();jsonOut(w,200,peerReply{Router:&v})
+ case "fleet","fleet-wol":
+  v:=m.localRouter();if q.Op=="fleet-wol"{v.WOL=m.wolStatus();v.TailDNS=m.tailDNSStatus()}else{for i:=range v.Devices{v.Devices[i].Hostname=""}};jsonOut(w,200,peerReply{Router:&v})
  case "dns-read","dns-write":
   if q.DNS==nil||q.DNS.House!=m.c.House{jsonOut(w,400,peerReply{Error:"wrong DNS target"});return}
   result,e:=m.dnsOperation(*q.DNS,q.Op=="dns-write",false)
@@ -383,7 +383,7 @@ func (m *manager) adminSnapshotLocked()adminView{
  lm,_:=m.leaseMap()
  for mac,d:=range m.devices{
   s,n:=m.state(mac);last:=m.seen[mac];row:=adminDevice{MAC:mac,State:s,Remaining:n,ID:deviceID(d.TokenHash)}
-  if l,ok:=lm[mac];ok{row.IP=l.IP.String()}
+  if l,ok:=lm[mac];ok{row.IP=l.IP.String();row.Hostname=l.Hostname}
   if !last.IsZero(){row.LastSeen=last.Unix();row.Present=time.Since(last)<45*time.Second}
   v.Devices=append(v.Devices,row)
  }
