@@ -1,6 +1,5 @@
 package main
 import (
- "context"
  "crypto/tls"
  "encoding/json"
  "errors"
@@ -13,7 +12,6 @@ import (
  "sort"
  "strings"
  syncatomic "sync/atomic"
- "syscall"
  "time"
 )
 const remotePort="9445"
@@ -153,9 +151,7 @@ func(m *manager)serveRemote(){
  rt:=m.remote;p:=rt.cfg
  for {
   current,e:=readRemoteConfig();if e!=nil||!reflect.DeepEqual(current,p){return}
-  if localTS()!=p.LocalIP{time.Sleep(10*time.Second);continue}
-  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,"tailscale0")});if e!=nil{return e};return se}}
-  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(p.LocalIP,remotePort));if e!=nil{time.Sleep(10*time.Second);continue}
+  ln,index,e:=listenTail(p.LocalIP,remotePort);if e!=nil{time.Sleep(10*time.Second);continue}
   if e=m.remoteFirewall(p);e!=nil{ln.Close();log.Printf("Remote admin firewall not ready: %v",e);time.Sleep(10*time.Second);continue}
   srv:=&http.Server{Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
    current,e:=readRemoteConfig()
@@ -170,7 +166,7 @@ func(m *manager)serveRemote(){
    case <-done:stopped=true
    case <-ticker.C:
     current,e=readRemoteConfig()
-    if e!=nil||!reflect.DeepEqual(current,p)||localTS()!=p.LocalIP{stopped=true;break}
+    if e!=nil||!reflect.DeepEqual(current,p)||!tailBindingCurrent(index,p.LocalIP,tailIndex){stopped=true;break}
     rt.ready.Store(m.remoteFirewall(p)==nil)
   }}
   rt.ready.Store(false);ticker.Stop();_=srv.Close();_=ln.Close();time.Sleep(2*time.Second)
