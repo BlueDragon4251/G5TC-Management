@@ -5,7 +5,6 @@ package main
 // No device bearer tokens are sent to the peer: only their SHA-256 hashes.
 import (
  "bytes"
- "context"
  "crypto/sha256"
  "crypto/subtle"
  "crypto/tls"
@@ -21,7 +20,6 @@ import (
  "reflect"
  "strings"
  "sync"
- "syscall"
  "time"
 )
 const peerPort="9444"
@@ -269,13 +267,22 @@ func (m *manager) peerFirewall()error{
 func (m *manager) servePeer(){
  c:=m.cluster
  for {
-  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,"tailscale0")});if e!=nil{return e};return se}}
-  ln,e:=lc.Listen(context.Background(),"tcp4",net.JoinHostPort(c.cfg.LocalIP,peerPort))
+  ln,index,e:=listenTail(c.cfg.LocalIP,peerPort)
   if e!=nil{time.Sleep(10*time.Second);continue}
   srv:=&http.Server{Handler:http.HandlerFunc(m.peerHandler),ReadHeaderTimeout:4*time.Second,ReadTimeout:10*time.Second,WriteTimeout:150*time.Second,IdleTimeout:10*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
   log.Printf("Private router peer service listening on Tailscale port %s",peerPort)
-  e=srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
-  ln.Close();log.Printf("Peer listener stopped: %v",e);time.Sleep(10*time.Second)
+  done:=make(chan error,1)
+  go func(){done<-srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")}()
+  ticker:=time.NewTicker(5*time.Second);stopped:=false
+  for !stopped{select{
+   case e=<-done:
+    log.Printf("Peer listener stopped: %v",e);stopped=true
+   case <-ticker.C:
+    if !tailBindingCurrent(index,c.cfg.LocalIP,tailIndex){
+     log.Printf("Tailscale binding changed; reopening peer listener");stopped=true
+    }
+  }}
+  ticker.Stop();_=srv.Close();_=ln.Close();time.Sleep(2*time.Second)
  }
 }
 func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){

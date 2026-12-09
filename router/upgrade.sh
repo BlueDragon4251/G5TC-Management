@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 cp "$1" "$STAGE"
 chmod 700 "$STAGE"
-[ "$("$STAGE" version)" = 0.5.0 ] || { echo "Wrong binary version"; exit 1; }
+[ "$("$STAGE" version)" = 0.5.1 ] || { echo "Wrong binary version"; exit 1; }
 cp -p "$BIN" "$BACKUP/g5tc-home-manager"
 if [ -e "$MODEFILE" ]; then cp -p "$MODEFILE" "$BACKUP/lease-format"; HAD_MODE=1; fi
 printf '%s\n' "$MODE" > "$MODEFILE.new"
