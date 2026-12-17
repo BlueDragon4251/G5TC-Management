@@ -108,3 +108,11 @@ For a routing check, run nslookup example.org against the LAN gateway on a
 protected device and search the query log for example.org. Only requests
 handled by this instance appear. Private DNS, other upstream resolvers, and
 unprotected clients may bypass this instance.
+
+## Tailscale listener recovery (0.5.1)
+
+Peer and remote Master sockets retain their SO_BINDTODEVICE restriction. Each listener records the interface index and checks that tailscale0 is still up with its configured IPv4 and original index. A changed binding closes only the affected HTTPS server and reopens it when the configured interface/address is available. Peer checks run every 5 seconds; remote Master checks every 10 seconds. Changed configured identities are not trusted automatically. No router reboot, firewall widening or automatic re-pairing is performed. Unit tests cover the binding decision; physical TUN recreation and reconnection must still be verified.
+
+## Home Manager 0.5.3
+
+This combined build includes both the Tailscale listener recovery and the DNS query log changes. Upgrade each physical site separately with its existing lease format. A direct upgrade from 0.5.0, 0.5.1 or 0.5.2 is supported.
