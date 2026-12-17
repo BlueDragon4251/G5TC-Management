@@ -17,7 +17,6 @@ import (
  "net/url"
  "os"
  "regexp"
- "strconv"
  "strings"
  "time"
  "unicode"
@@ -29,7 +28,7 @@ const aghBase="http://127.0.0.1:3000"
 const aghConfigPath=base+"/adguard-admin.json"
 const queryLimit=40
 type aghCredentials struct { Username string; Password string }
-type aghClient struct { origin string; credentials aghCredentials; http *http.Client }
+type aghClient struct { site config; origin string; credentials aghCredentials; http *http.Client }
 type dnsRequest struct {
  House string
  View string
@@ -257,23 +256,9 @@ func(a *aghClient)read(ctx context.Context,q dnsRequest)(dnsResult,error){
   if data.Queries==nil{return r,errors.New("AdGuard-Statistikformat nicht bestätigt")}
   r.Stats=&dnsStats{*data.Queries,data.Blocked,data.SafeBrowsing,data.Parental,data.Average*1000,topCounts(data.TopBlocked),topCounts(data.TopQueried)}
  case "queries":
-  var data struct{
-   Data []struct{
-    Time string `json:"time"`
-    Client string `json:"client"`
-    Reason string `json:"reason"`
-    Status string `json:"status"`
-    Question struct{Host string `json:"host"`;Type string `json:"type"`} `json:"question"`
-   } `json:"data"`
-  }
-  values:=url.Values{"limit":{strconv.Itoa(queryLimit+1)},"offset":{strconv.Itoa(q.Offset)}}
-  if q.Search!=""{values.Set("search",q.Search)}
-  if e:=a.call(ctx,"GET","/querylog",values,nil,&data);e!=nil{return r,e}
-  r.Queries=[]dnsQuery{};r.Offset=q.Offset;r.HasMore=len(data.Data)>queryLimit&&q.Offset+queryLimit<=1000
-  for i,d:=range data.Data{
-   if i>=queryLimit{break}
-   r.Queries=append(r.Queries,dnsQuery{short(d.Time,64),short(d.Question.Host,253),short(d.Question.Type,20),short(d.Client,128),short(d.Reason,80),short(d.Status,40)})
-  }
+  rows,more,e:=a.queryPage(ctx,q)
+  if e!=nil{return r,e}
+  r.Queries=rows;r.Offset=q.Offset;r.HasMore=more
  case "filters","rules":
   f,e:=a.filtering(ctx);if e!=nil{return r,e}
   r.FilteringEnabled=f.Enabled
@@ -370,7 +355,7 @@ func(m *manager)dnsOperation(q dnsRequest,write,allowRemote bool)(dnsResult,erro
  a:=newAGHClient(credentials);defer a.http.CloseIdleConnections()
  timeout:=20*time.Second;if write{timeout=75*time.Second}
  ctx,cancel:=context.WithTimeout(context.Background(),timeout);defer cancel()
- if !write{return a.read(ctx,q)}
+ if !write{a.site=m.c;return a.read(ctx,q)}
  if e=a.write(ctx,q);e!=nil{return result,e}
  result.OK=true;return result,nil
 }

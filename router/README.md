@@ -91,3 +91,20 @@ Master administrators can save named MAC addresses per physical house, including
 DHCP hostnames are read-only display hints. Master aliases are stored locally on the Android device, keyed by stable Companion ID when available or site/MAC otherwise. WOL names in the router registry remain shared labels.
 
 Tailscale DNS is disabled by default. In Master > DNS, authorize individual Tailscale IPv4 client addresses on each router. The dedicated G5TD_NAT and G5TD_IN chains redirect only authorized tailnet DNS (UDP/TCP 53) addressed to the router's Tailscale IPv4 to the existing local AdGuard gateway:5354; LAN DNS, WAN and exit-node settings remain unchanged. The source IP is preserved. The input chain rejects unauthorized or direct requests to 5354 over Tailscale. Configuration is backed up under data/g5tc-manager/taildns.json. Reconciliation restores rules after S2S updates. Real firmware tests must verify iptables-restore, UDP/TCP, DNS filtering, revocation and no LAN impact. Before changing global nameservers in Tailscale, authorize and test every client that accepts tailnet DNS, or opt out those clients. Both nameservers may be used in any order; use matching filter policies. Do not select Override DNS until both paths are tested. This is DNS filtering, not a second Android VPN. Home Protect's existing local pause controls do not control remote DNS.
+
+## DNS query display (0.5.2)
+
+The Android 0.7.1 query screen works with this router build. Update the router
+that serves the log. AdGuard Home question.name takes precedence over the
+older question.host field. Client addresses are passed through as recorded.
+
+The default overview groups repeated successful A checks from this router's
+two configured DNS addresses in the newest 240 records. It retains a sample
+per address and domain. A matching group has two queries from each address
+within a second. Searching for an IP or domain returns individual records.
+This is a display heuristic only. The raw log and statistics are unchanged.
+
+For a routing check, run nslookup example.org against the LAN gateway on a
+protected device and search the query log for example.org. Only requests
+handled by this instance appear. Private DNS, other upstream resolvers, and
+unprotected clients may bypass this instance.
