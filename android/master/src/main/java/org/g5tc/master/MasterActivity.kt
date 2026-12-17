@@ -88,7 +88,7 @@ class MasterActivity:Activity(){
         ui.add(root,syncStatus,8)
         body=ui.column();ui.add(root,body,8)
         render(force=true)
-        ui.add(root,ui.label("BlueIT · G5TC Master 0.6.1",12f,ui.muted),24)
+        ui.add(root,ui.label("BlueIT · G5TC Master "+packageManager.getPackageInfo(packageName,0).versionName,12f,ui.muted),24)
     }
     override fun onSaveInstanceState(outState:Bundle){
         outState.putString("pairingSite",pairingSite);outState.putInt("page",selected)
@@ -190,13 +190,11 @@ class MasterActivity:Activity(){
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("Abbrechen",null)
             .setPositiveButton("Bestätigen"){_,_->run()}.show()
     }
-    private fun ipDialog(house:String,title:String,withMac:Boolean=false,done:(String,String)->Unit){
+    private fun ipDialog(house:String,title:String,done:(String)->Unit){
         val site=Sites.all.first{it.id==house}
         val fields=ui.column()
         val ip=EditText(this).apply{hint=site.prefix+"100";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
         fields.addView(ip)
-        val mac=EditText(this).apply{hint="MAC-Adresse (optional)";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
-        if(withMac)fields.addView(mac)
         val d=AlertDialog.Builder(this).setTitle(title).setView(fields).setNegativeButton("Abbrechen",null)
             .setPositiveButton("Speichern",null).create()
         d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
@@ -206,11 +204,34 @@ class MasterActivity:Activity(){
             if(!value.startsWith(site.prefix)||n==null||n !in 2..254||value!=site.prefix+n){
                 ip.error="Nur lokale Host-IP in Haus "+house;return@setOnClickListener
             }
-            val address=if(withMac)mac.text.toString().trim().lowercase() else ""
-            if(address.isNotEmpty()&&!address.matches(Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}"))){
-                mac.error="Ungültige MAC-Adresse";return@setOnClickListener
+            d.dismiss();done(value)
+        }}
+        d.show()
+    }
+    private fun manualMacDialog(house:String,ip:String){
+        val mac=EditText(this).apply{
+            hint="MAC-Adresse"
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val d=AlertDialog.Builder(this).setTitle("IPv6-MAC zuordnen")
+            .setMessage("Haus $house · $ip\nDie MAC-Adresse muss zum aktuellen DHCP-Eintrag dieses Geräts gehören.")
+            .setView(mac).setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val address=ManualDnsPolicy.normalizeMac(mac.text.toString())
+            if(address==null){
+                mac.error="Gültige Geräte-MAC eingeben, z. B. 02:11:22:33:44:55"
+                return@setOnClickListener
             }
-            d.dismiss();done(value,address)
+            // The fleet may have refreshed while this dialog was open.
+            val list=fleet[house]?.optJSONArray("Manual")
+            val registered=list?.let{a->List(a.length()){a.optString(it)}}
+            if(!ManualDnsPolicy.canBind(ip,registered,online(house),stale)){
+                d.dismiss()
+                Toast.makeText(this,"Gerät nicht bestätigt. Geräte aktualisieren und IPv4-Eintrag prüfen.",Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            d.dismiss()
+            action(house,"manual-bind-mac",ip=ip,mac=address)
         }}
         d.show()
     }
@@ -506,18 +527,14 @@ class MasterActivity:Activity(){
             if(!connected)ui.add(c,ui.label("Router nicht erreichbar",13f,ui.muted))
             else{
                 addButton(c,"IPv4-Gerät hinzufügen",true,mutating=true){
-                    ipDialog(s.id,"Manuelles Adblock-Gerät"){ip,_->action(s.id,"manual-add",ip=ip)}
+                    ipDialog(s.id,"Manuelles Adblock-Gerät"){ip->action(s.id,"manual-add",ip=ip)}
                 }
-                addButton(c,"IPv6-MAC zuordnen",mutating=true){
-                    ipDialog(s.id,"IPv6-MAC-Zuordnung",true){ip,mac->
-                        if(mac.isEmpty())Toast.makeText(this,"MAC-Adresse erforderlich",Toast.LENGTH_LONG).show()
-                        else action(s.id,"manual-bind-mac",ip=ip,mac=mac)
-                    }
-                }
-                if(manual==null||manual.length()==0)ui.add(c,ui.label("Keine manuellen Geräte",13f,ui.muted),8)
-                else for(i in 0 until manual.length()){
+                if(manual==null||manual.length()==0){
+                    ui.add(c,ui.label("Für IPv6 zuerst das IPv4-Gerät hinzufügen. Danach kannst du dem Eintrag die MAC-Adresse zuordnen.",13f,ui.muted),8)
+                }else for(i in 0 until manual.length()){
                     val ip=manual.getString(i)
                     ui.add(c,ui.label(ip,15f,bold=true),14)
+                    addButton(c,"IPv6-MAC zuordnen",mutating=true){manualMacDialog(s.id,ip)}
                     addButton(c,"Pausieren · 1 Minute",mutating=true){action(s.id,"manual-pause",ip=ip,seconds=60)}
                     addButton(c,"Schutz fortsetzen",mutating=true){action(s.id,"manual-resume",ip=ip)}
                     addButton(c,"Entfernen",danger=true,mutating=true){confirm("Manuellen Eintrag entfernen?",ip){action(s.id,"manual-remove",ip=ip)}}
@@ -567,7 +584,7 @@ class MasterActivity:Activity(){
                     ui.add(c,line,6)
                 }
                 addButton(c,"Lokale IP ausschließen",true,mutating=true){
-                    ipDialog(s.id,"Site-to-Site-Ausschluss"){ip,_->action(s.id,"s2s-add",ip=ip)}
+                    ipDialog(s.id,"Site-to-Site-Ausschluss"){ip->action(s.id,"s2s-add",ip=ip)}
                 }
             }
             ui.add(body,c)
@@ -703,6 +720,10 @@ class MasterActivity:Activity(){
                 }
                 val confirmed=result?.let{verifiedBlacklist(change,it)}
                 when{
+                    writeFailure==null&&change.optString("Action")=="manual-bind-mac"->
+                        actionNotice="IPv6-MAC für "+change.optString("IP")+" gespeichert."
+                    writeFailure is RouterHttpException&&change.optString("Action")=="manual-bind-mac"->
+                        actionError=ManualDnsPolicy.bindingError(writeFailure.message)
                     writeFailure==null&&change.optString("Action")=="wol-wake"->actionNotice="Magic Packet gesendet. Gerätestart nicht bestätigt."
                     writeFailure==null&&change.optString("Action").startsWith("taildns-")->actionNotice="DNS-Freigabe verarbeitet. Router-Status und Client-DNS prüfen."
                     writeFailure==null&&confirmed==false->actionError="Router antwortete, aber der gewünschte Blacklist-Zustand ist nicht bestätigt."
