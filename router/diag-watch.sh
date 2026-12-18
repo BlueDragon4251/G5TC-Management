@@ -110,14 +110,46 @@ sample() {
     printf '%s house=%s slot=%s up=%s load=%s/%s tasks=%s mem=%s ct=%s lan=%s ts=%s tcp=%s HM=%s AG=%s TS=%s wan=%s peer=%s net=%s tz0=%s cpu=%s\n' \
         "$now" "$house" "$1" "${run%%.*}" "$l1" "$l5" "$tasks" "$mem" "$ct" "$lan" "$ts" "$ports" "$hm" "$ag" "$td" "$wan" "$other" "${net:--}" "$temp" "$cpu"
 }
+cpu_paths() {
+    for z in /sys/class/thermal/thermal_zone*; do
+        [ -r "$z/type" ] || continue
+        IFS= read -r name < "$z/type" || continue
+        case "$name" in cpuss-[0-9]*) printf '%s\n' "$z/temp" ;; esac
+    done
+}
+cpu_max() {
+    peak=-
+    for sensor in $sensors; do
+        val=$(cat "$sensor" 2>/dev/null) || continue
+        case "$val" in ''|*[!0-9]*) continue ;; esac
+        [ "$val" -ge 1000 ] && [ "$val" -le 150000 ] || continue
+        if [ "$peak" = - ] || [ "$val" -gt "$peak" ]; then peak=$val; fi
+    done
+    printf '%s' "$peak"
+}
+sensors=$(cpu_paths)
 dnscheck() {
-    if [ ! -x /data/g5tc-adblock/dnsprobe ] || ! command -v timeout >/dev/null 2>&1; then
-        printf na
-    elif timeout 5 /data/g5tc-adblock/dnsprobe "$gateway:5354" >/dev/null 2>&1; then
-        printf ok
-    else
-        printf fail
+    tool=/data/g5tc-adblock/dnsprobe
+    if [ ! -x "$tool" ]; then printf na; return; fi
+    if command -v timeout >/dev/null 2>&1; then
+        if timeout 5 "$tool" "$gateway:5354" >/dev/null 2>&1; then printf ok; else printf fail; fi
+        return
     fi
+    # Limit only our own short-lived probe on vendor shells without timeout.
+    "$tool" "$gateway:5354" </dev/null >/dev/null 2>&1 &
+    child=$!
+    left=5
+    while kill -0 "$child" 2>/dev/null; do
+        if [ "$left" -le 0 ]; then
+            if [ "$(readlink "/proc/$child/exe" 2>/dev/null)" = "$tool" ]; then
+                kill -KILL "$child" 2>/dev/null || :
+            fi
+            printf fail; return
+        fi
+        sleep 1
+        left=$((left - 1))
+    done
+    if wait "$child" 2>/dev/null; then printf ok; else printf fail; fi
 }
 kernel_hint() {
     dmesg 2>/dev/null | awk '
@@ -165,6 +197,9 @@ record() {
         real=$(procstat g5tc-home-manager)
         row=$(printf '%s\n' "$row" | sed "s@ HM=[^ ]* @ HM=$real @")
     fi
+    [ -n "$sensors" ] || sensors=$(cpu_paths)
+    temp=$(cpu_max)
+    row=$(printf '%s\n' "$row" | sed "s@ tz0=[^ ]* @ tz0=$temp @")
     checked=$(date +%s)
     via=$(probe "$remote")
     dns=$(dnscheck)

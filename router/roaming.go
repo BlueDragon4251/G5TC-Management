@@ -30,8 +30,8 @@ type peerConfig struct { LocalIP string; PeerIP string; PeerPin string; SharedKe
 type roamRecord struct { Bindings map[string]string; PauseUntil int64 }
 type registry map[string]roamRecord
 type roamRequest struct { House string; MAC string; Hash string; Action string; Seconds int; ID string }
-type peerRequest struct { Sync *replicaRequest `json:",omitempty"`; Diag []string `json:",omitempty"`; Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
-type peerReply struct { Sync *replicaReply `json:",omitempty"`; Ack string `json:",omitempty"`; Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
+type peerRequest struct { Ops *opsRequest `json:",omitempty"`; Sync *replicaRequest `json:",omitempty"`; Diag []string `json:",omitempty"`; Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
+type peerReply struct { Ops *opsResult `json:",omitempty"`; Sync *replicaReply `json:",omitempty"`; Ack string `json:",omitempty"`; Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
 type cluster struct {
  mu sync.Mutex
  opMu sync.Mutex
@@ -301,6 +301,11 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
  }
  c.markPeer()
  switch q.Op{
+ case "ops-v1":
+  if q.Ops==nil{problem(w,400,"missing operation");return}
+  v,err:=m.localOps(*q.Ops)
+  if err!=nil{problem(w,409,err.Error());return}
+  jsonOut(w,200,peerReply{Ops:v})
  case "registry":
   if c.house!=hubHouse||q.Change.House!=otherHouse(c.house){jsonOut(w,403,peerReply{Error:"invalid registry authority or site"});return}
   c.mu.Lock();reg,e:=c.authority(q.Change);c.mu.Unlock()

@@ -21,6 +21,7 @@ START=99
 STOP=10
 USE_PROCD=1
 start_service() {
+ if [ -x /data/g5tc-manager/ota-rescue ]; then /data/g5tc-manager/ota-rescue ota-recover || return 1; fi
  procd_open_instance
  procd_set_param command /data/g5tc-manager/g5tc-home-manager serve
  procd_set_param env PATH=/usr/sbin:/usr/bin:/sbin:/bin

@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.6.0"
+ version = "0.7.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -356,6 +356,7 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
 func (m *manager) adminHandler(w http.ResponseWriter,r *http.Request,token string){
   if !authorized(m.adminHash,token){problem(w,401,"admin token required");return}
   switch{
+  case r.URL.Path=="/v1/admin/ops"&&r.Method=="POST":m.handleOps(w,r);return
   case r.URL.Path=="/v1/admin"&&r.Method=="GET":
    m.mu.Lock();v:=m.adminSnapshotLocked();m.mu.Unlock();jsonOut(w,200,v);return
   case r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET":
@@ -430,12 +431,16 @@ func serve(c config)error{
  go m.serveWeb()
  go webACMELoop()
  go m.tailDNSLoop()
+ go m.confirmUpdate()
+ go m.automationLoop()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)
  return srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
 }
 func main(){
+ if len(os.Args)==5&&os.Args[1]=="ota-worker"{updateWorker(os.Args[2],os.Args[3],os.Args[4]);return}
+ if len(os.Args)==2&&os.Args[1]=="ota-recover"{if e:=recoverUpdate();e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&(os.Args[1]=="diag-enable"||os.Args[1]=="diag-disable"||os.Args[1]=="diag-status"){if e:=diagControl(os.Args[1]);e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="diag-forward"{if e:=forwardDiagnostics();e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="sync-status"{if e:=replicaStatus();e!=nil{log.Fatal(e)};return}

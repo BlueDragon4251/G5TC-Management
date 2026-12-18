@@ -38,13 +38,23 @@ cleanup() {
 trap cleanup EXIT
 cp "$1" "$STAGE"
 chmod 700 "$STAGE"
-[ "$("$STAGE" version)" = 0.6.0 ] || { echo "Wrong binary version"; exit 1; }
+[ "$("$STAGE" version)" = 0.7.0 ] || { echo "Wrong binary version"; exit 1; }
 cp -p "$BIN" "$BACKUP/g5tc-home-manager"
 for file in roaming.json roaming-cache.json roaming-v2.json; do
  if [ -f "$BASE/$file" ]; then cp -p "$BASE/$file" "$BACKUP/$file"; fi
 done
 if [ -e "$MODEFILE" ]; then cp -p "$MODEFILE" "$BACKUP/lease-format"; HAD_MODE=1; fi
 printf '%s\n' "$MODE" > "$MODEFILE.new"
+if ! grep -Fq '/ota-rescue ota-recover' "$SERVICE"; then
+ grep -q '^start_service() {' "$SERVICE" || { echo "Unknown init script"; exit 1; }
+ cp -p "$SERVICE" "$BACKUP/init"
+ sed '/^start_service() {/a\
+ if [ -x /data/g5tc-manager/ota-rescue ]; then /data/g5tc-manager/ota-rescue ota-recover || return 1; fi
+' "$SERVICE" > "$SERVICE.ota"
+ sh -n "$SERVICE.ota"
+ chmod 755 "$SERVICE.ota"
+ mv -f "$SERVICE.ota" "$SERVICE"
+fi
 ARMED=1
 "$SERVICE" stop
 mv -f "$STAGE" "$BIN"

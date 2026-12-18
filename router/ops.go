@@ -1,0 +1,65 @@
+package main
+
+import (
+ "encoding/json"
+ "errors"
+ "net/http"
+ "os"
+ "time"
+)
+
+type opsRequest struct {
+ House,Action,Channel,Version,SHA256 string
+ Rules *autoRules
+}
+type opsResult struct {
+ House,Version,Registry string
+ Healthy,Synced,Available bool
+ Offer *offer
+ Update updateState
+ Rules autoRules
+ Events []autoEvent
+}
+
+func (m *manager) handleOps(w http.ResponseWriter,r *http.Request){
+ var q opsRequest
+ if readJSON(w,r,&q,4096)!=nil||!validHouse(q.House){problem(w,400,"Ungültiges Haus oder Format");return}
+ if q.House==m.c.House{
+  v,e:=m.localOps(q)
+  if e!=nil{problem(w,409,e.Error());return}
+  jsonOut(w,200,v);return
+ }
+ if m.cluster==nil{problem(w,409,"Keine Kopplung");return}
+ reply,e:=m.cluster.call(peerRequest{Op:"ops-v1",Ops:&q},35*time.Second)
+ if e!=nil{problem(w,409,e.Error());return}
+ if reply.Ops==nil||reply.Ops.House!=q.House{problem(w,409,"Falscher Zielrouter");return}
+ jsonOut(w,200,reply.Ops)
+}
+func (m *manager) localOps(q opsRequest)(*opsResult,error){
+ if q.House!=m.c.House||!validHouse(q.House){return nil,errors.New("Falscher Zielrouter")}
+ v:=&opsResult{House:q.House,Version:version}
+ switch q.Action{
+ case "status":
+ case "check":
+  f,e:=catalog(q.Channel);if e!=nil{return nil,e}
+  v.Offer=f;v.Available=newer(f.Version,version)
+ case "rules":
+  if q.Rules==nil||!q.Rules.valid(){return nil,errors.New("Ungültige Grenzwerte")}
+  b,_:=json.Marshal(q.Rules)
+  if e:=atomic(rulesFile,b);e!=nil{return nil,e}
+ case "install":
+  if !m.readyForUpdate(){return nil,errors.New("DNS, Registrierung oder Listener nicht bereit")}
+  if e:=startUpdate(q);e!=nil{return nil,e}
+ default:return nil,errors.New("Unbekannte Aktion")
+ }
+ m.mu.Lock();v.Healthy=m.fresh();m.mu.Unlock()
+ if c:=m.cluster;c!=nil{
+  c.mu.Lock()
+  if c.db!=nil{v.Registry=c.db.sum();v.Synced=time.Since(c.lastSync)<=30*time.Second}
+  c.mu.Unlock()
+ }
+ v.Rules=loadRules()
+ v.Update=loadUpdate()
+ if b,e:=os.ReadFile(eventsFile);e==nil{_=json.Unmarshal(b,&v.Events)}
+ return v,nil
+}
