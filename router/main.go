@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.5.3"
+ version = "0.6.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -417,7 +417,8 @@ func serve(c config)error{
  if p,e:=readRemoteConfig();e==nil{m.remote=&remoteRuntime{cfg:p}}else if !os.IsNotExist(e){log.Printf("Remote admin disabled: invalid configuration")}
  if m.cluster!=nil{
   go m.servePeer()
-  go func(){for{_=m.peerFirewall();_=m.cluster.refresh();time.Sleep(10*time.Second)}}()
+  go func(){for{_=m.peerFirewall();time.Sleep(10*time.Second)}}()
+  if c.House=="1"{go m.replicaLoop()}
  }
  // Self-service is still LAN-only. Peer service is separate and opt-in.
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
@@ -435,6 +436,8 @@ func serve(c config)error{
  return srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
 }
 func main(){
+ if len(os.Args)==2&&os.Args[1]=="diag-forward"{if e:=forwardDiagnostics();e!=nil{log.Fatal(e)};return}
+ if len(os.Args)==2&&os.Args[1]=="sync-status"{if e:=replicaStatus();e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}
  if len(os.Args)>=2&&strings.HasPrefix(os.Args[1],"web-acme-"){
   if e:=webACMECommand(os.Args[1:]);e!=nil{log.Fatal(e)};return

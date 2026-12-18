@@ -96,7 +96,7 @@ func (m *manager) fleet()fleetView{
   if e!=nil&&e.Error()=="unsupported peer operation"{reply,e=m.cluster.call(peerRequest{Op:"fleet"},12*time.Second)}
   if e==nil&&reply.Router!=nil&&reply.Router.House==remote.House{
    remote=*reply.Router;m.cluster.markPeer()
-  }else{remote.Error="Partnerrouter derzeit nicht erreichbar"}
+  }else{remote.Error="Partnerrouter derzeit nicht erreichbar";m.cluster.includeOffline(&local)}
  }
  sites:=[]routerView{local,remote};sort.Slice(sites,func(i,j int)bool{return sites[i].House<sites[j].House})
  return fleetView{sites}
@@ -114,6 +114,10 @@ func (m *manager) manage(q manageRequest,allowRemote bool)error{
  if !validHouse(q.House){return errors.New("invalid house")}
  if q.House!=m.c.House{
   if !allowRemote||m.cluster==nil{return errors.New("target router not paired")}
+  if strings.HasPrefix(q.Action,"device-") && m.cluster.writable(){
+   if q.IP!=""||q.MAC!=""||!validToken(q.ID){return errors.New("invalid device ID")}
+   return m.deviceAction("",q.ID,strings.TrimPrefix(q.Action,"device-"),q.Seconds)
+  }
   _,e:=m.cluster.call(peerRequest{Op:"manage",Manage:q},120*time.Second);return e
  }
  if strings.HasPrefix(q.Action,"wol-"){return m.manageWOL(q)}

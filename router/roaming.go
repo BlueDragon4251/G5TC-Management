@@ -1,7 +1,7 @@
 package main
 
-// Optional two-router federation. House 2 is the sole registry writer.
-// Local DNS filtering stays local; House 1 keeps the last verified snapshot.
+// Optional two-router federation. Both paired houses write locally after the first v2 handshake.
+// Local DNS filtering stays local; House 2 supplies the initial snapshot.
 // No device bearer tokens are sent to the peer: only their SHA-256 hashes.
 import (
  "bytes"
@@ -30,8 +30,8 @@ type peerConfig struct { LocalIP string; PeerIP string; PeerPin string; SharedKe
 type roamRecord struct { Bindings map[string]string; PauseUntil int64 }
 type registry map[string]roamRecord
 type roamRequest struct { House string; MAC string; Hash string; Action string; Seconds int; ID string }
-type peerRequest struct { Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
-type peerReply struct { Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
+type peerRequest struct { Sync *replicaRequest `json:",omitempty"`; Diag []string `json:",omitempty"`; Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
+type peerReply struct { Sync *replicaReply `json:",omitempty"`; Ack string `json:",omitempty"`; Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
 type cluster struct {
  mu sync.Mutex
  opMu sync.Mutex
@@ -40,6 +40,10 @@ type cluster struct {
  path string
  records registry
  lastPeer time.Time
+ db replica
+ dbPath string
+ lastSync time.Time
+ syncDigest string
 }
 func otherHouse(h string)string{if h=="1"{return "2"};return "1"}
 func houseGateway(h string)string{if h=="1"{return "192.168.8.1"};return "192.168.254.1"}
@@ -128,13 +132,18 @@ func openCluster(c config,old map[string]device)(*cluster,error){
  b,e:=os.ReadFile(base+"/peer.json")
  path:=base+"/roaming.json";if c.House!=hubHouse{path=base+"/roaming-cache.json"}
  if os.IsNotExist(e){
+  if _,se:=os.Stat(base+"/roaming-v2.json");!os.IsNotExist(se){return nil,errors.New("missing peer configuration for replicated registry")}
   if _,se:=os.Stat(path);se==nil{return nil,errors.New("paired registry exists without peer configuration; refusing unsafe standalone fallback")}
   return nil,nil
  }
  if e!=nil{return nil,e}
  var p peerConfig
  if json.Unmarshal(b,&p)!=nil||!p.valid(){return nil,errors.New("invalid peer configuration")}
- cl:=&cluster{cfg:p,house:c.House,path:path,records:registry{}}
+ cl:=&cluster{cfg:p,house:c.House,path:path,records:registry{},dbPath:base+"/roaming-v2.json"}
+ if data,err:=os.ReadFile(cl.dbPath);err==nil{
+  db,err:=readReplica(data,c.House);if err!=nil{return nil,err}
+  cl.db=db;cl.records=db.project();return cl,nil
+ }else if !os.IsNotExist(err){return nil,err}
  if data,e:=os.ReadFile(path);e==nil{
   if json.Unmarshal(data,&cl.records)!=nil||validateRegistry(cl.records)!=nil{return nil,errors.New("invalid saved roaming registry")}
  }else if !os.IsNotExist(e){return nil,e}else if c.House==hubHouse{
@@ -150,6 +159,7 @@ func (c *cluster) snapshot()registry{c.mu.Lock();defer c.mu.Unlock();return copy
 func (c *cluster) has(hash string)bool{c.mu.Lock();defer c.mu.Unlock();_,ok:=c.records[hash];return ok}
 func (c *cluster) syncState()string{
  c.mu.Lock();defer c.mu.Unlock()
+ if c.db!=nil{if time.Since(c.lastSync)<=45*time.Second{return "connected"};return "offline"}
  if time.Since(c.lastPeer)<=45*time.Second{return "connected"}
  return "offline"
 }
@@ -197,7 +207,8 @@ func applyRoam(old registry,q roamRequest,now time.Time)(registry,error){
  return r,validateRegistry(r)
 }
 func (c *cluster) authority(q roamRequest)(registry,error){
- // Caller holds c.mu, and only the authority may call this.
+ // Legacy path is sealed once v2 has started.
+ if c.db!=nil{return nil,errors.New("registry v2 required")}
  if c.house!=hubHouse{return nil,errors.New("not registry authority")}
  updated,e:=applyRoam(c.records,q,time.Now());if e!=nil{return nil,e}
  if !reflect.DeepEqual(updated,c.records){
@@ -208,23 +219,10 @@ func (c *cluster) authority(q roamRequest)(registry,error){
 }
 func (c *cluster) transact(q roamRequest)error{
  if q.House!=c.house{return errors.New("wrong local house")}
- if c.house==hubHouse{c.mu.Lock();defer c.mu.Unlock();_,e:=c.authority(q);return e}
- // Serialize writes and snapshots, but never block local DNS state reads on
- // network I/O. Only hold the state mutex while committing a validated cache.
- c.opMu.Lock();defer c.opMu.Unlock()
- reply,e:=c.call(peerRequest{Op:"registry",Change:q},8*time.Second)
- if e!=nil{return e}
- if e=validateRegistry(reply.Registry);e!=nil{return errors.New("invalid registry from peer")}
  c.mu.Lock();defer c.mu.Unlock()
- if !reflect.DeepEqual(reply.Registry,c.records){
-  if e=c.persist(reply.Registry);e!=nil{return errors.New("could not save registry cache")}
-  c.records=reply.Registry
- }
- c.lastPeer=time.Now();return nil
-}
-func (c *cluster) refresh()error{
- if c.house==hubHouse{return nil}
- return c.transact(roamRequest{House:c.house,Action:"snapshot"})
+ if c.db!=nil{return c.localEdit(q,time.Now())}
+ if c.house==hubHouse{_,e:=c.authority(q);return e}
+ return errors.New("initial device sync pending")
 }
 func (c *cluster) markPeer(){c.mu.Lock();c.lastPeer=time.Now();c.mu.Unlock()}
 func (c *cluster) call(q peerRequest,timeout time.Duration)(peerReply,error){
@@ -293,6 +291,14 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
  }
  var q peerRequest
  if e=readJSON(w,r,&q,dnsRequestLimit);e!=nil{jsonOut(w,400,peerReply{Error:"invalid peer request"});return}
+ if q.Op=="diag-v1"{m.receiveDiagnostics(w,q.Diag);return}
+ if q.Op=="sync-v2"{
+  if c.house!=hubHouse||q.Sync==nil{jsonOut(w,403,peerReply{Error:"invalid sync destination"});return}
+  answer,changed,err:=c.respondReplica(*q.Sync)
+  if err!=nil{jsonOut(w,409,peerReply{Error:"registry synchronization failed"});return}
+  if changed{m.projectNow()}
+  jsonOut(w,200,peerReply{Sync:&answer});return
+ }
  c.markPeer()
  switch q.Op{
  case "registry":
