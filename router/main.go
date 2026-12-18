@@ -418,7 +418,7 @@ func serve(c config)error{
  if m.cluster!=nil{
   go m.servePeer()
   go func(){for{_=m.peerFirewall();time.Sleep(10*time.Second)}}()
-  if c.House=="1"{go m.replicaLoop()}
+  if c.House=="1"{go m.replicaLoop();go superviseForwarder()}
  }
  // Self-service is still LAN-only. Peer service is separate and opt-in.
  lc:=net.ListenConfig{Control:func(network,address string,raw syscall.RawConn)error{var se error;e:=raw.Control(func(fd uintptr){se=syscall.SetsockoptString(int(fd),syscall.SOL_SOCKET,syscall.SO_BINDTODEVICE,iface)});if e!=nil{return e};return se}}
@@ -436,6 +436,7 @@ func serve(c config)error{
  return srv.ServeTLS(ln,base+"/cert.pem",base+"/key.pem")
 }
 func main(){
+ if len(os.Args)==2&&(os.Args[1]=="diag-enable"||os.Args[1]=="diag-disable"||os.Args[1]=="diag-status"){if e:=diagControl(os.Args[1]);e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="diag-forward"{if e:=forwardDiagnostics();e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="sync-status"{if e:=replicaStatus();e!=nil{log.Fatal(e)};return}
  if len(os.Args)==2&&os.Args[1]=="version"{fmt.Println(version);return}

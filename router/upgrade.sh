@@ -20,6 +20,11 @@ cleanup() {
  rc=$?
  trap - EXIT
  if [ "$rc" -ne 0 ] && [ "$ARMED" = 1 ]; then
+  if [ -f "$BASE/roaming-v2.json" ] && [ "$("$BACKUP/g5tc-home-manager" version)" = 0.5.3 ]; then
+   echo "V2 already present. Refusing automatic downgrade to stale state. Backup: $BACKUP" >&2
+   rm -f "$STAGE" "$MODEFILE.new"
+   exit "$rc"
+  fi
   echo "Upgrade failed, restoring previous agent" >&2
   "$SERVICE" stop || true
   cp -p "$BACKUP/g5tc-home-manager" "$BIN.rollback"
@@ -35,6 +40,9 @@ cp "$1" "$STAGE"
 chmod 700 "$STAGE"
 [ "$("$STAGE" version)" = 0.6.0 ] || { echo "Wrong binary version"; exit 1; }
 cp -p "$BIN" "$BACKUP/g5tc-home-manager"
+for file in roaming.json roaming-cache.json roaming-v2.json; do
+ if [ -f "$BASE/$file" ]; then cp -p "$BASE/$file" "$BACKUP/$file"; fi
+done
 if [ -e "$MODEFILE" ]; then cp -p "$MODEFILE" "$BACKUP/lease-format"; HAD_MODE=1; fi
 printf '%s\n' "$MODE" > "$MODEFILE.new"
 ARMED=1

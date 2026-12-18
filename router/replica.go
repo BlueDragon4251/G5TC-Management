@@ -164,7 +164,7 @@ func (c *cluster) respondReplica(req replicaRequest)(replicaReply,bool,error){
     if e:=c.commitReplica(db);e!=nil{return reply,false,e}
     reply.Digest=db.sum()
     if reply.Digest!=req.Digest{snap:=copyReplica(db);reply.Data=&snap}
-    if req.Data!=nil||req.Digest==reply.Digest{c.lastSync=time.Now()}
+    if req.Digest==reply.Digest{c.lastSync=time.Now()}
     return reply,changed,nil
 }
 func (c *cluster) exchangeReplica(call func(replicaRequest)(replicaReply,error))(bool,error){

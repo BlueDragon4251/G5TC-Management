@@ -122,3 +122,30 @@ func TestDiagnosticsDoNotMarkRegistryConnected(t *testing.T){
     }
     if m.cluster.syncState()!="offline"{t.Fatal("fake sync")}
 }
+func TestAuthenticatedReplicaEndpointAndLegacyFence(t *testing.T){
+    key:=digest("paired")
+    c:=&cluster{house:"2",dbPath:filepath.Join(t.TempDir(),"state"),cfg:peerConfig{PeerIP:"100.64.1.1",SharedKey:key},records:registry{}}
+    // Avoid system tools by using an already bootstrapped replica.
+    if _,_,e:=c.respondReplica(replicaRequest{});e!=nil{t.Fatal(e)}
+    m:=&manager{c:config{House:"2"},cluster:c}
+    post:=func(q peerRequest,secret string)int{
+        raw,_:=json.Marshal(q)
+        r:=httptest.NewRequest(http.MethodPost,peerPath,strings.NewReader(string(raw)))
+        r.RemoteAddr="100.64.1.1:1234";r.Header.Set("Authorization","Bearer "+secret);r.Header.Set("Content-Type","application/json")
+        w:=httptest.NewRecorder();m.peerHandler(w,r);return w.Code
+    }
+    q:=peerRequest{Op:"sync-v2",Sync:&replicaRequest{Digest:c.db.sum()}}
+    if post(q,key)!=200||post(q,digest("wrong"))!=403{t.Fatal("sync authentication")}
+    if post(peerRequest{Op:"registry",Change:roamRequest{House:"1",Action:"snapshot"}},key)!=409{t.Fatal("legacy write path not sealed")}
+    if post(peerRequest{Op:"diag-v1"},digest("wrong"))!=403{t.Fatal("diagnostics accepted")}
+}
+func TestReplicaPauseExpiryAndOfflineVisit(t *testing.T){
+    a,b,pair:=pairForTest(t)
+    enrollTest(t,b,"X","02:00:00:00:00:02");pair()
+    now:=time.Unix(1797609000,0)
+    if e:=a.localEdit(roamRequest{House:"1",Action:"visit",Hash:digest("X"),MAC:"02:00:00:00:00:05"},now);e!=nil{t.Fatal(e)}
+    if e:=b.localEdit(roamRequest{House:"2",Action:"pause",ID:deviceID(digest("X")),Seconds:60},now);e!=nil{t.Fatal(e)}
+    pair()
+    dev,paused:=projectRegistry(a.snapshot(),"1",nil,now.Add(61*time.Second))
+    if len(paused)!=0||len(dev)!=1||len(a.records[digest("X")].Bindings)!=2{t.Fatal("late pause replay or lost local visit")}
+}

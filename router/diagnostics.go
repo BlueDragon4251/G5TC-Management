@@ -126,10 +126,13 @@ func forwardDiagnostics()error{
     h,e:=readTrim(ad+"/site");if e!=nil||h!="1"{return errors.New("sender requires House 1")}
     raw,e:=os.ReadFile(base+"/peer.json");var p peerConfig
     if e!=nil||json.Unmarshal(raw,&p)!=nil||!p.valid(){return errors.New("invalid peer configuration")}
+    if !forwardingEnabled(){return errors.New("sender disabled")}
+    lk,e:=senderLock();if e!=nil{return e};defer lk.Close()
+    if e=startWatch();e!=nil{return errors.New("Watch unavailable")}
     c:=cluster{cfg:p,house:h}
     var after int64
-    for{
-        if _,e=os.Stat(diagDir+"/send.stop");!os.IsNotExist(e){return nil}
+    for forwardingEnabled(){
+        if _,e=os.Stat("/tmp/g5tc-watch-h1.lock");os.IsNotExist(e){return errors.New("Watch has stopped")}
         lines,err:=pendingMetrics(diagDir,after,time.Now().Unix())
         if err!=nil{return badMetrics}
         if len(lines)>0{
@@ -143,4 +146,5 @@ func forwardDiagnostics()error{
         }
         time.Sleep(10*time.Second)
     }
+    return nil
 }

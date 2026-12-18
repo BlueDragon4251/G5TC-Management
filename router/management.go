@@ -92,7 +92,9 @@ func (m *manager) fleet()fleetView{
  local.TailDNS=m.tailDNSStatus()
  remote:=routerView{House:otherHouse(m.c.House),Devices:[]adminDevice{},Manual:[]string{},Error:"Partnerrouter noch nicht gekoppelt"}
  if m.cluster!=nil{
-  reply,e:=m.cluster.call(peerRequest{Op:"fleet-wol"},12*time.Second)
+  deadline:=12*time.Second
+  if m.cluster.writable()&&m.cluster.syncState()=="offline"{deadline=3*time.Second}
+  reply,e:=m.cluster.call(peerRequest{Op:"fleet-wol"},deadline)
   if e!=nil&&e.Error()=="unsupported peer operation"{reply,e=m.cluster.call(peerRequest{Op:"fleet"},12*time.Second)}
   if e==nil&&reply.Router!=nil&&reply.Router.House==remote.House{
    remote=*reply.Router;m.cluster.markPeer()

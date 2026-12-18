@@ -116,3 +116,52 @@ Peer and remote Master sockets retain their SO_BINDTODEVICE restriction. Each li
 ## Home Manager 0.5.3
 
 This combined build includes both the Tailscale listener recovery and the DNS query log changes. Upgrade each physical site separately with its existing lease format. A direct upgrade from 0.5.0, 0.5.1 or 0.5.2 is supported.
+
+## 0.6.0 – offline device registry and House 1 diagnostics
+
+Upgrade physical House 2 (192.168.254.1) first. It serves the old registry until
+House 1 (192.168.8.1) requests the first v2 snapshot. Upgrade House 1 next.
+Run /data/g5tc-manager/g5tc-home-manager sync-status on each router after the
+first exchange. Check the same digest on both during a quiet interval. Digest
+equality only compares saved state. Do not paste credentials or registry files.
+
+After bootstrap both paired routers have a separate, atomically replaced
+/data/g5tc-manager/roaming-v2.json (mode 0600). It holds token hashes and site
+bindings. No database server is needed. The previous registry/cache is left
+untouched after cutover and is stale. Never run an older binary against that
+stale snapshot, copy another site's disk file, or delete one side to resolve a
+conflict. Back up the current v2 files locally before service maintenance.
+An old-only House 1 must not reconnect after cutover. A disconnected House 1
+before first sync retains v1 filtering but cannot accept shared writes yet.
+
+House 1 initiates a paired TLS exchange about every 10 s. Normal polls compare
+digests. Changes travel both ways. Local enroll/visit, pause/resume and removal
+commit to the local replica without waiting for the network. A pause keeps its
+original Unix expiry even while offline. Each site versions only its own MAC.
+A removal beats changes to the old registration. Re-enrollment after observing
+the removal creates a new generation. Concurrent resume beats pause and the
+earlier pause expiry wins a tie. Invalid bindings, ambiguous owners and oversized
+states fail closed. Limits are 254 live entries, 1024 total including removal
+markers, and 160 KiB serialized state. Conflicts above these limits need manual
+reconciliation. While disconnected the other site cannot know about a removal.
+Global registrations missing locally are shown without a presence claim when
+the other router is unavailable. LAN presence, per-router DNS settings, logs,
+DHCP, routes, WOL, credentials, admin pairings and hardware actions stay local.
+Network commands for an offline router are never replayed.
+
+House 1 only: run g5tc-home-manager diag-enable after both upgrades. This sets
+a persistent sender flag. The running manager starts the separate Watch shell
+and forwarding process, including after a normal boot. Existing V3 is reused
+until it ends. Sampling continues independently. diag-status reports the most
+recent transfer. A confirmed slot means House 2 acknowledged a synced write.
+The sender retries and resends up to the latest 16 Watch minutes, never
+complete logs or device names. Longer gaps remain in the local Watch archive.
+The receiver uses the existing paired TLS path, verifies the source and key,
+accepts only validated House 1 metric rows, and stores house1.log/house1.prev
+in /data/g5tc-diag on House 2 (6 MiB each). Read the most recent records with
+tail -n 5 /data/g5tc-diag/house1.log on House 2. Clock skew may reject rows.
+Watch timestamps use router time. A hard crash can lose the last unsent sample.
+
+To disable transfers, run g5tc-home-manager diag-disable on House 1. Allow up
+to 30 seconds for an in-flight call and worker to stop. If you also want to
+stop the local Watch, touch /data/g5tc-diag/watch.stop. V3 is independent.
