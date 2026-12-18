@@ -68,3 +68,11 @@ jobs:
           export G5TC_SIGNING_KEY_B64="$(base64 -w0 "$work/test.p12")"
           bash scripts/sign-apks.sh
           echo "Temporary CI signature verified; no test-signed APK is uploaded."
+          # Cross-check the OTA signing protocol with an ephemeral key.
+          mkdir -p dist/ota
+          printf 'test-arm64-fixture' > dist/ota/g5tc-home-manager
+          openssl x509 -in "$work/cert.der" -inform DER -pubkey -noout > router/ota-key.pem
+          bash scripts/sign-router.sh
+          jq -er .Payload dist/ota/catalog.json | base64 -d > "$work/manifest"
+          jq -er .Signature dist/ota/catalog.json | base64 -d > "$work/sig"
+          (printf 'G5TC-HOME-OTA-V1\n'; cat "$work/manifest") | openssl dgst -sha256 -verify router/ota-key.pem -signature "$work/sig"

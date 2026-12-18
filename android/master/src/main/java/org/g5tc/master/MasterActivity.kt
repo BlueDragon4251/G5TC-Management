@@ -444,6 +444,7 @@ class MasterActivity:Activity(){
         ui.add(card,ui.label(fleet.values.count{it.optBoolean("Online")}.toString()+" / 2 Router erreichbar",24f,ui.accent,true),0)
         ui.add(card,ui.label("Verifizierte Management-Verbindungen. Ein pausierter Site-to-Site-Tunnel ist separat davon.",13f,ui.muted),6)
         addButton(card,"Status aktualisieren",true){load()}
+        addButton(card,"Updates und Automatisierungen"){startActivity(Intent(this,OpsActivity::class.java))}
         ui.add(body,card)
         Sites.all.forEach{s->
             val row=fleet[s.id];val connected=online(s.id)
@@ -607,6 +608,7 @@ class MasterActivity:Activity(){
         d.show()
     }
     private fun routers(){
+        addButton(body,"Updates und Automatisierungen",true){startActivity(Intent(this,OpsActivity::class.java))}
         section("ROUTER-PROFILE / SYSTEM")
         for(s in Sites.all){
             val r=fleet[s.id];val c=ui.card(highlight=online(s.id))
