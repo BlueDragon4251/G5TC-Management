@@ -1,5 +1,5 @@
 #!/bin/sh
-# G5TC-WATCH-1: Beide Router, mit oder ohne laufende V3.
+# G5TC-WATCH-2: Beide Router, mit oder ohne laufende V3.
 # sh -s -- start | status | stop   (jeweils eine Aktion)
 # Ohne Autostart. Keine Aenderungen an V3, Netzwerk oder Routerdiensten.
 # /data/g5tc-diag/watch.log und watch.prev, je ca. 6 MiB.
@@ -179,7 +179,7 @@ rotate() {
         fi
     fi
     if [ ! -s "$log" ]; then
-        echo "# G5TC-WATCH-1 house=$house slot=epoch HM/AG/TS=pid/rss_kB/swap_kB/threads/fd/cpu_ticks mem=avail/swapfree/slab_kB" > "$log" || return 1
+        echo "# G5TC-WATCH-2 house=$house slot=epoch HM/AG/TS=pid/rss_kB/swap_kB/threads/fd/cpu_ticks mem=avail/swapfree/slab_kB" > "$log" || return 1
     fi
     return 0
 }

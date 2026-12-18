@@ -11,6 +11,7 @@ MODEFILE=$BASE/lease-format
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -f "$1" ] && [ -x "$BIN" ] && [ -x "$SERVICE" ] || { echo "Existing installation and new binary required"; exit 1; }
 MODE=${2:-auto}
 case "$MODE" in auto|duration|epoch) ;; *) echo "Invalid lease format"; exit 1;; esac
+[ ! -e "$BASE/ota-rescue" ] || { echo "OTA recovery pending"; exit 1; }
 case "$(cat /data/g5tc-adblock/site)" in 1) GW=192.168.8.1;; 2) GW=192.168.254.1;; *) exit 1;; esac
 STAGE=$(mktemp "$BASE/.binary.XXXXXX")
 BACKUP=$(mktemp -d "$BASE/backup.XXXXXX")

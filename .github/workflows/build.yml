@@ -19,6 +19,9 @@ jobs:
           cache: false
       - name: Test router code
         run: go test -race -v ./...
+      - name: Simulate signed upgrade, failed activation and cold boot recovery
+        working-directory: .
+        run: bash scripts/test-ota.sh
       - name: Build ARM64 package
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o g5tc-home-manager .

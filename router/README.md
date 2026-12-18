@@ -165,3 +165,61 @@ Watch timestamps use router time. A hard crash can lose the last unsent sample.
 To disable transfers, run g5tc-home-manager diag-disable on House 1. Allow up
 to 30 seconds for an in-flight call and worker to stop. If you also want to
 stop the local Watch, touch /data/g5tc-diag/watch.stop. V3 is independent.
+
+## 0.7.0 · Updates und Automatisierungen ab Master 0.8.0
+
+Beide gekoppelten Router einmal per SSH mit upgrade.sh auf 0.7.0 bringen.
+Das Skript installiert einen Wiederherstellungsaufruf in der bestehenden
+procd-Startdatei. Vorherigen Stand und Geräteverzeichnis sichern. Der laufende
+Home Manager wird neu gestartet. Modem, OpenWrt, APK, AdGuard und Tailscale
+werden durch das OTA-Verfahren nicht aktualisiert.
+
+Unter Start → Updates und Automatisierungen → Auf Updates prüfen den
+Kanal wählen. Jeder Router braucht HTTPS-Zugriff auf GitHub und dessen
+Release-CDN, eine korrekte Uhr und vertrauenswürdige System-CA-Zertifikate.
+Beta und Entwicklung sind leer, bis dort ein Release veröffentlicht wurde.
+Bei „Beide Häuser“ die Seite geöffnet lassen. Haus 2 startet zuerst, die App
+wartet auf Dienstbereitschaft und gleiche Geräteprüfsummen. Ein Schließen
+unterbricht die weitere Abfolge. Ein bereits gestarteter Router arbeitet
+selbständig weiter. Bei unklarer Rückmeldung zuerst Status aktualisieren.
+
+Der admin-authentifizierte POST /v1/admin/ops verwendet dieselben
+LAN- und VPN-Beschränkungen wie die DNS-Verwaltung. Der gekoppelte Peer
+kann einen Auftrag für das jeweils lokale Haus weiterreichen. Der Router
+prüft den RSA-Schlüssel aus ota-key.pem gegen den signierten Katalog,
+Version, Kanal, Produkt, Datenformat 2, Länge, SHA-256 und Programmversion.
+Nur höhere dreiteilige Versionsnummern sind zugelassen. Mindestens 64 MiB
+müssen frei sein. Das neue Programm muss den Start, lokale DNS-Prüfung,
+Gerätedaten und die konfigurierten Listener bestätigen. Bei ausbleibender
+Bestätigung innerhalb von 90 Sekunden wird der vorherige Dienst wieder
+eingesetzt. Die letzte Version und eine Kopie der Registrierung verbleiben
+in ota-previous und ota-registry.bak. Neuere Gerätedaten werden bei einer
+Rücknahme nicht überschrieben. Bei recovery-required lokal per SSH prüfen,
+ob der Dienst startet und ob ota-rescue existiert. Keine Schlüssel löschen.
+
+Regeln sind je Haus separat gespeichert. Die letzten 48 Ereignisse bleiben
+lokal. Überwacht werden ausbleibende und wieder bestätigte Abgleiche, CPU,
+verfügbarer RAM, DNS und lokale Backup-Protokolle. Der normale beidseitige
+Abgleich bleibt immer aktiv. Ein gleichmäßiger Rückgang von mindestens
+64 MiB über fünf Minuten löst ebenfalls eine Prozessübersicht aus.
+Bei aktivierter DHCP-Meldung bildet der erste Abruf die Ausgangsliste,
+danach werden neue MACs bis zum Dienstneustart erfasst. Eine neue MAC
+beweist keinen fremden Zugriff. Backup-Prüfung setzt ein vorhandenes
+Cron-Protokoll in /tmp/g5tc-backup-auto.log oder /tmp/g5tc-backup.log voraus.
+Nach fünf Minuten ohne Abschluss und ohne Backup-Sperre kann einmal am Tag
+das installierte backup-auto.sh erneut laufen. AdGuard-Neustart nach drei
+DNS-Fehlern frühestens eine Minute nach Dienststart und höchstens alle
+30 Minuten. Beide Eingriffe und die DHCP-Meldung sind anfangs ausgeschaltet.
+Handy-Meldungen sind optional. Android fragt etwa alle 15 Minuten oder
+später über verfügbare gekoppelte Verbindungen das jüngste Ereignis ab.
+
+Release-Verfahren für Maintainer
+- Version in main.go, upgrade.sh und release/router.json gemeinsam erhöhen.
+  Die Angaben channel, version und notes mit dem getesteten Stand übernehmen.
+- Der Push auf main mit geänderter release/router.json startet die geschützte
+  Signierung. Die APK bleibt ein Actions-Artefakt. Nur das ARM64-Programm
+  und catalog.json werden unter ota-stable, ota-beta oder ota-development
+  veröffentlicht. Der manuelle Workflow signiert ohne Veröffentlichung.
+- Das signierte Format ist SHA256withRSA über G5TC-HOME-OTA-V1 plus LF
+  gefolgt von den exakten Payload-Bytes. Ein Schlüsselwechsel benötigt
+  eine vorab mit dem bisherigen Schlüssel signierte Übergangsversion.

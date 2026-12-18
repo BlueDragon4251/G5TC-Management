@@ -199,7 +199,7 @@ func updateWorker(ch,v,hash string){
 }
 func (m *manager) readyForUpdate()bool{
  m.mu.Lock();ok:=m.fresh();m.mu.Unlock()
- if !ok||m.cluster==nil||!m.cluster.writable(){return false}
+ if !ok||m.cluster==nil||!m.cluster.writable()||(m.remote!=nil&&!m.remote.ready.Load()){return false}
  out,e:=m.run("netstat","-lntp")
  if e!=nil{return false}
  for _,addr:=range []string{m.c.Gateway.String()+":9443",m.cluster.cfg.LocalIP+":9444",m.cluster.cfg.LocalIP+":9445"}{
