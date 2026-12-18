@@ -7,6 +7,8 @@ import (
     "log"
     "os"
     "os/exec"
+    "path/filepath"
+    "strconv"
     "strings"
     "syscall"
     "time"
@@ -44,7 +46,35 @@ func diagControl(action string)error{
 }
 // Watch remains a separate shell process. No network request is made from
 // the sampling loop. Only the sender reads the paired credentials.
+// An earlier version may have left its detached sender alive. Retire only
+// the previous executable holding our sender lock. Leave Watch and V3 alone.
+func retireOldSender(){
+    current,e:=os.Stat(otaBin);if e!=nil{return}
+    lock,e:=os.Stat(diagDir+"/send.lock");if e!=nil{return}
+    paths,_:=filepath.Glob("/proc/[0-9]*/cmdline")
+    for _,path:=range paths{
+        dir:=filepath.Dir(path)
+        pid,e:=strconv.Atoi(filepath.Base(dir));if e!=nil||pid<=1{continue}
+        raw,_:=os.ReadFile(path)
+        if string(raw)!=otaBin+"\x00diag-forward\x00"{continue}
+        proc,e:=os.FindProcess(pid);if e!=nil{continue}
+        old,e:=os.Stat(dir+"/exe")
+        if e==nil&&!os.SameFile(current,old){
+            fds,_:=filepath.Glob(dir+"/fd/*")
+            for _,fd:=range fds{
+                info,e:=os.Stat(fd)
+                if e==nil&&os.SameFile(info,lock){
+                    again,_:=os.ReadFile(path)
+                    if string(again)==string(raw){_=proc.Signal(syscall.SIGTERM)}
+                    break
+                }
+            }
+        }
+        proc.Release()
+    }
+}
 func superviseForwarder(){
+    if forwardingEnabled(){retireOldSender()}
     for{
         if forwardingEnabled(){
             e:=exec.Command(base+"/g5tc-home-manager","diag-forward").Run()

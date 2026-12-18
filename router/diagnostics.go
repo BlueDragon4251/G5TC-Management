@@ -65,13 +65,43 @@ func pendingMetrics(dir string,after,now int64)([]string,error){
     if len(out)>diagBatch{out=out[len(out)-diagBatch:]}
     return out,nil
 }
+// Within one boot, uptime orders samples even across repeated wall minutes.
+func metricUp(line string)int64{
+    if metricSlot(line)==0{return -1}
+    f:=strings.Fields(line)
+    up,e:=strconv.ParseInt(strings.TrimPrefix(f[3],"up="),10,64)
+    if e!=nil{return -1};return up
+}
+func pendingByUptime(dir string,after,now,uptime int64)([]string,error){
+    var out []string
+    for _,name:=range []string{"watch.prev","watch.log"}{
+        lines,e:=diagTail(filepath.Join(dir,name));if e!=nil{return nil,e}
+        for _,line:=range lines{
+            if strings.HasPrefix(line,"# Watch start "){out=nil;continue}
+            slot:=metricSlot(line)
+            if slot==0||slot<now-3900||slot>now+120{continue}
+            u:=metricUp(line)
+            if u<=after||u>uptime+5||u<uptime-3900{continue}
+            if len(out)>0&&u<=metricUp(out[len(out)-1]){continue}
+            out=append(out,line)
+        }
+    }
+    if len(out)>diagBatch{out=out[len(out)-diagBatch:]}
+    return out,nil
+}
 func saveMetrics(dir string,lines []string,now int64,limit int64)(string,error){
+    return saveOrdered(dir,lines,now,limit,"")
+}
+func saveOrdered(dir string,lines []string,now,limit int64,boot string)(string,error){
     if len(lines)<1||len(lines)>diagBatch{return "",badMetrics}
-    var last int64
+    if boot!=""&&!validToken(boot){return "",badMetrics}
+    key:=metricSlot
+    if boot!=""{key=metricUp}
+    last:=int64(-1)
     for _,line:=range lines{
         slot:=metricSlot(line)
-        if slot<=last||slot<now-3900||slot>now+300{return "",badMetrics}
-        last=slot
+        if slot==0||key(line)<=last||slot<now-3900||slot>now+300{return "",badMetrics}
+        last=key(line)
     }
     diagLock.Lock();defer diagLock.Unlock()
     if err:=os.MkdirAll(dir,0700);err!=nil{return "",err}
@@ -98,13 +128,24 @@ func saveMetrics(dir string,lines []string,now int64,limit int64)(string,error){
     }else if !os.IsNotExist(e){return "",e}
     path:=dst;if size==0{path=prev}
     saved,e:=diagTail(path);if e!=nil{return "",e}
-    if len(saved)>0{cursor=metricSlot(saved[len(saved)-1]);if cursor==0{return "",badMetrics}}
+    cursor=-1
+    var prevLine,prevBoot,suffix string
+    if boot!=""{suffix=" boot="+boot}
+    if len(saved)>0{
+        prevLine,prevBoot,_=strings.Cut(saved[len(saved)-1]," boot=")
+        if metricSlot(prevLine)==0||(prevBoot!=""&&!validToken(prevBoot)){return "",badMetrics}
+        if boot==""||boot==prevBoot||prevBoot==""{
+            cursor=key(prevLine)
+            // First v2 sample after a reboot with only a legacy cursor.
+            if boot!=""&&prevBoot==""&&cursor>last&&metricSlot(prevLine)<metricSlot(lines[len(lines)-1]){cursor=-1}
+        }
+    }
     var payload strings.Builder
-    for _,line:=range lines{if metricSlot(line)>cursor{payload.WriteString(line+"\n")}}
+    for _,line:=range lines{if key(line)>cursor{payload.WriteString(line+suffix+"\n")}}
     ack:=digest(lines[len(lines)-1])
     if cursor>last{return "",badMetrics}
     if payload.Len()==0{
-        if saved[len(saved)-1]!=lines[len(lines)-1]{return "",badMetrics}
+        if prevLine!=lines[len(lines)-1]{return "",badMetrics}
         f,e:=os.Open(path);if e!=nil{return "",e};defer f.Close()
         return ack,f.Sync()
     }
@@ -122,6 +163,18 @@ func (m *manager) receiveDiagnostics(w http.ResponseWriter,lines []string){
     if e!=nil{jsonOut(w,409,peerReply{Error:"diagnostic write rejected"});return}
     jsonOut(w,200,peerReply{Ack:ack})
 }
+func (m *manager) receiveOrdered(w http.ResponseWriter,lines []string){
+    if m.c.House!="2"||m.cluster.house!="2"||len(lines)<3||!validToken(lines[0]){
+        problem(w,400,"invalid diagnostic header");return
+    }
+    // A peer may correct its clock before this router. Validate sample
+    // freshness against the authenticated sender's bounded reference time.
+    sent,e:=strconv.ParseInt(lines[1],10,64);now:=time.Now().Unix()
+    if e!=nil||sent<now-10800||sent>now+10800{problem(w,409,"diagnostic time rejected");return}
+    ack,e:=saveOrdered(diagDir,lines[2:],sent,diagSize,lines[0])
+    if e!=nil{problem(w,409,"diagnostic write rejected");return}
+    jsonOut(w,200,peerReply{Ack:ack})
+}
 func forwardDiagnostics()error{
     h,e:=readTrim(ad+"/site");if e!=nil||h!="1"{return errors.New("sender requires House 1")}
     raw,e:=os.ReadFile(base+"/peer.json");var p peerConfig
@@ -131,15 +184,22 @@ func forwardDiagnostics()error{
     if e=startWatch();e!=nil{return errors.New("Watch unavailable")}
     c:=cluster{cfg:p,house:h}
     var after int64
+    seenUp:=int64(-1)
+    boot:=digest("diag-v2:"+bootID)
     for forwardingEnabled(){
         if _,e=os.Stat("/tmp/g5tc-watch-h1.lock");os.IsNotExist(e){return errors.New("Watch has stopped")}
-        lines,err:=pendingMetrics(diagDir,after,time.Now().Unix())
+        now:=time.Now().Unix()
+        lines,err:=pendingByUptime(diagDir,seenUp,now,uptimeMs()/1000)
         if err!=nil{return badMetrics}
         if len(lines)>0{
             last:=lines[len(lines)-1]
-            r,e:=c.call(peerRequest{Op:"diag-v1",Diag:lines},8*time.Second)
+            header:=[]string{boot,strconv.FormatInt(now,10)}
+            r,e:=c.call(peerRequest{Op:"diag-v2",Diag:append(header,lines...)},8*time.Second)
+            if e!=nil&&strings.Contains(e.Error(),"unsupported peer operation"){
+                r,e=c.call(peerRequest{Op:"diag-v1",Diag:lines},8*time.Second)
+            }
             status:="retry"
-            if e==nil&&r.Ack==digest(last){after=metricSlot(last);status="confirmed"}
+            if e==nil&&r.Ack==digest(last){after=metricSlot(last);seenUp=metricUp(last);status="confirmed"}
             msg:=fmt.Sprintf("%s %s sent=%d confirmed=%d\n",time.Now().UTC().Format(time.RFC3339),status,metricSlot(last),after)
             _=atomic("/tmp/g5tc-forward.status",[]byte(msg))
             if status=="retry"{time.Sleep(20*time.Second)}

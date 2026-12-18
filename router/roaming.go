@@ -291,6 +291,7 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
  }
  var q peerRequest
  if e=readJSON(w,r,&q,dnsRequestLimit);e!=nil{jsonOut(w,400,peerReply{Error:"invalid peer request"});return}
+ if q.Op=="diag-v2"{m.receiveOrdered(w,q.Diag);return}
  if q.Op=="diag-v1"{m.receiveDiagnostics(w,q.Diag);return}
  if q.Op=="sync-v2"{
   if c.house!=hubHouse||q.Sync==nil{jsonOut(w,403,peerReply{Error:"invalid sync destination"});return}

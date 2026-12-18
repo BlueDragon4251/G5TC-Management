@@ -4,7 +4,6 @@ import (
  "encoding/json"
  "fmt"
  "os"
- "os/exec"
  "path/filepath"
  "sort"
  "strconv"
@@ -18,7 +17,14 @@ type autoRules struct{
  Peer,DNS,RestartDNS,CPU,Memory,Devices,Backup,RetryBackup,Sync bool
  MaxC,MinMB int
 }
-type autoEvent struct{At int64; Message string}
+type autoEvent struct{
+ At int64
+ Message string
+ Kind string `json:",omitempty"`
+ Boot string `json:",omitempty"`
+ UpMs int64 `json:",omitempty"`
+ Resolved bool `json:",omitempty"`
+}
 func (a autoRules) valid()bool{
  return a.MaxC>=60&&a.MaxC<=100&&a.MinMB>=64&&a.MinMB<=512&&(!a.RestartDNS||a.DNS)&&(!a.RetryBackup||a.Backup)
 }
@@ -26,13 +32,6 @@ func loadRules()autoRules{
  var a autoRules
  if b,e:=os.ReadFile(rulesFile);e==nil&&json.Unmarshal(b,&a)==nil&&a.valid(){return a}
  return autoRules{Peer:true,DNS:true,CPU:true,Memory:true,Backup:true,Sync:true,MaxC:85,MinMB:128}
-}
-func event(s string){
- var rows []autoEvent
- b,_:=os.ReadFile(eventsFile);_=json.Unmarshal(b,&rows)
- rows=append(rows,autoEvent{time.Now().Unix(),s})
- if len(rows)>48{rows=rows[len(rows)-48:]}
- data,_:=json.Marshal(rows);_=atomic(eventsFile,data)
 }
 func cpuPeak()int{
  paths,_:=filepath.Glob("/sys/class/thermal/thermal_zone*/type")
@@ -80,8 +79,6 @@ func (m *manager) automationLoop(){
  var restarted,checked,deviceScan,backupScan time.Time
  since:=time.Now()
  failures:=0
- backupDone:=make(chan error,1)
- busy:=false
  for ; ;time.Sleep(10*time.Second){
   a:=loadRules()
   if c:=m.cluster;c!=nil{
@@ -131,29 +128,9 @@ func (m *manager) automationLoop(){
     if len(seen)>2048{seen=nil}
    }
   }
-  select{
-  case e:=<-backupDone:
-   busy=false
-   if e==nil{event("Backup wiederholt und abgeschlossen")}else{event("Backup-Wiederholung fehlgeschlagen")}
-  default:
-  }
-  if a.Backup&&!busy&&time.Since(backupScan)>time.Minute{
+  if time.Since(backupScan)>=time.Minute{
    backupScan=time.Now()
-   for _,path:=range []string{"/tmp/g5tc-backup-auto.log","/tmp/g5tc-backup.log"}{
-    st,e:=os.Stat(path);if e!=nil||st.Size()>65536{continue}
-    s,_:=readTrim(path)
-    _,lock:=os.Stat("/tmp/g5tc-backup-auto.lock")
-    fail:=time.Since(st.ModTime())>=5*time.Minute&&time.Since(st.ModTime())<24*time.Hour&&os.IsNotExist(lock)&&!strings.Contains(s,"Backup completed:")&&s!=""
-    if state.rising("backup",fail){event("Letztes Backup ohne Abschlussmeldung")}
-    if fail&&a.RetryBackup{
-     day:=time.Now().Format("20060102");last,_:=readTrim(base+"/backup-retry")
-     if day!=last&&atomic(base+"/backup-retry",[]byte(day))==nil{
-      busy=true;event("Wiederhole Backup einmal")
-      go func(){backupDone<-exec.Command("/data/g5tc-backup/backup-auto.sh").Run()}()
-     }
-    }
-    break
-   }
+   maintainBackups(m.c.House,a,state)
   }
  }
 }

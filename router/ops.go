@@ -4,12 +4,12 @@ import (
  "encoding/json"
  "errors"
  "net/http"
- "os"
  "time"
 )
 
 type opsRequest struct {
  House,Action,Channel,Version,SHA256 string
+ Policy *backupPolicy `json:",omitempty"`
  Rules *autoRules
 }
 type opsResult struct {
@@ -18,6 +18,7 @@ type opsResult struct {
  Offer *offer
  Update updateState
  Rules autoRules
+ Info *maintenance `json:",omitempty"`
  Events []autoEvent
 }
 
@@ -39,7 +40,11 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  if q.House!=m.c.House||!validHouse(q.House){return nil,errors.New("Falscher Zielrouter")}
  v:=&opsResult{House:q.House,Version:version}
  switch q.Action{
- case "status":
+ case "status","inspect":
+ case "backup-policy":
+  if e:=setPolicy(q.House,q.Policy);e!=nil{return nil,e}
+ case "backup-now":
+  if e:=runBackup(q.House,false);e!=nil{return nil,e}
  case "check":
   f,e:=catalog(q.Channel);if e!=nil{return nil,e}
   v.Offer=f;v.Available=newer(f.Version,version)
@@ -60,6 +65,6 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  }
  v.Rules=loadRules()
  v.Update=loadUpdate()
- if b,e:=os.ReadFile(eventsFile);e==nil{_=json.Unmarshal(b,&v.Events)}
+ v.attachEvents(q.Action=="inspect")
  return v,nil
 }
