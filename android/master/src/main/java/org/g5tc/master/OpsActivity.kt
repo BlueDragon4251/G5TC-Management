@@ -73,7 +73,7 @@ class OpsActivity:Activity(){
         errors.clear()
         for(h in listOf("1","2")){
             try{
-                states[h]=if(check)client.request(h,"check",JSONObject().put("Channel",channel)) else client.request(h)
+                states[h]=client.status(h,if(check)channel else null)
             }catch(e:Exception){errors[h]=e.message?:"Keine Verbindung"}
         }
     }
@@ -83,12 +83,16 @@ class OpsActivity:Activity(){
     }
     private fun draw(){
         body.removeAllViews()
-        ui.add(body,ui.tabs(listOf("Updates","Regeln","Verlauf"),page){page=it;draw()},0)
+        val tabs=ui.tabs(listOf("Updates","Regeln","Verlauf","Backups"),page){page=it;draw()}
+        for(i in 0 until tabs.childCount){
+            (tabs.getChildAt(i) as? Button)?.apply{minWidth=0;minimumWidth=0;textSize=12f;setPadding(0,ui.dp(10),0,ui.dp(10))}
+        }
+        ui.add(body,tabs,0)
         if(page==0){updates();return}
         ui.add(body,ui.tabs(listOf("Haus 1","Haus 2"),house.toInt()-1){house=(it+1).toString();draw()})
         val s=states[house]
         if(s==null)ui.add(body,ui.label(errors[house]?:"Nicht erreichbar",14f,ui.warning))
-        else if(page==1)rules(s.getJSONObject("Rules")) else history(s)
+        else when(page){1->rules(s.getJSONObject("Rules"));2->history(s);else->backups(s)}
         ui.add(body,ui.button("Status aktualisieren"){refresh(false)})
     }
     private fun updates(){
@@ -109,6 +113,7 @@ class OpsActivity:Activity(){
             val healthy=s.optBoolean("Healthy")
             ui.add(card,ui.label("Version "+s.getString("Version")+" · "+if(healthy)"DNS bereit" else "DNS prüfen",15f,if(healthy)ui.success else ui.warning))
             ui.add(card,ui.label(if(s.optBoolean("Synced"))"Geräteliste synchronisiert" else "Abgleich ausstehend",13f,ui.muted))
+            clock(card,s)
             val u=s.getJSONObject("Update")
             if(u.optString("Phase").isNotBlank())ui.add(card,ui.label(u.optString("Target")+" · "+u.optString("Detail"),14f,ui.accent))
             val f=s.optJSONObject("Offer")?:continue
@@ -178,13 +183,105 @@ class OpsActivity:Activity(){
             }
             if(err!=null)Toast.makeText(this,err,Toast.LENGTH_LONG).show()
             else task("Speichere …"){
-                states[house]=client.request(house,"rules",JSONObject().put("Rules",data))
+                client.request(house,"rules",JSONObject().put("Rules",data))
+                states[house]=client.status(house)
                 "Regeln für Haus $house gespeichert."
             }
         })
     }
 
+    private fun clock(parent:LinearLayout,s:JSONObject){
+        val info=s.optJSONObject("Info")?:return
+        if(!info.has("Offset")){
+            ui.add(parent,ui.label("Zeitvergleich ungenau · erneut aktualisieren",13f,ui.warning))
+            return
+        }
+        val drift=info.getLong("Offset")
+        val color=if(RouterClock.warning(drift))ui.warning else ui.muted
+        ui.add(parent,ui.label(RouterClock.label(drift),14f,color,true))
+        if(RouterClock.warning(drift))ui.add(parent,ui.label("Referenz ist die Handyuhr. Die Routerzeit bleibt unverändert.",13f,ui.muted),4)
+    }
+
+    private fun backups(s:JSONObject){
+        val b=s.optJSONObject("Info")?.optJSONObject("Backup")
+        if(b==null){
+            ui.add(body,ui.label("Backup-Details benötigen Home Manager 0.7.1 auf beiden Häusern und eine Verbindung zum Zielrouter.",14f,ui.warning))
+            return
+        }
+        val card=ui.card(true)
+        ui.add(body,card)
+        val state=b.optString("State")
+        val free=b.optInt("FreeMB")
+        val need=b.optInt("NeededMB")
+        val last=b.optString("Last")
+        val day=if(last.length==8)last.substring(6)+"."+last.substring(4,6)+"."+last.take(4) else "unbekannt"
+        val ink=when(state){"ok"->ui.success;"running"->ui.accent;else->ui.warning}
+        ui.add(card,ui.brand("VERSCHLÜSSELTE SICHERUNGEN"),0)
+        ui.add(card,ui.label(b.getString("Detail"),18f,ink,true))
+        ui.add(card,ui.label("Letztes Tagesarchiv · "+day,14f))
+        ui.add(card,ui.label(b.optInt("Days").toString()+" Tageskopien · "+b.optInt("Weeks")+" Wochenkopien",14f,ui.muted))
+        ui.add(card,ui.label("$free MiB frei · $need MiB für den Start erforderlich",14f,if(free<need)ui.warning else ui.muted))
+        if(free<need)ui.add(card,ui.label("Alte Sicherungen auslagern oder die Aufbewahrung prüfen.",13f,ui.warning))
+        if(state!="running"){
+            ui.add(card,ui.button("Tagesbackup starten",true){
+                AlertDialog.Builder(this).setTitle("Haus $house sichern?")
+                    .setMessage("Startet das vorhandene Backup-Skript. Ein heutiges Archiv bleibt erhalten. Die eingerichtete Rotation gilt auch hier.")
+                    .setNegativeButton("Abbrechen",null).setPositiveButton("Starten"){_,_->
+                        task("Backup wird angefordert …"){
+                            client.request(house,"backup-now")
+                            states[house]=client.status(house)
+                            "Backup angefordert. Nach etwa einer Minute den Status aktualisieren."
+                        }
+                    }.show()
+            })
+        }
+        val p=b.getJSONObject("Policy")
+        val policy=ui.card()
+        ui.add(body,policy,16)
+        ui.add(policy,ui.label("Aufbewahrung",19f,bold=true),0)
+        val enabled=CheckBox(this).apply{
+            text="Zusätzliche Rotation in Haus $house"
+            setTextColor(ui.ink)
+            isChecked=p.getBoolean("Enabled")
+        }
+        ui.add(policy,enabled)
+        ui.add(policy,ui.label("Die bestehende Router-Rotation läuft weiter. Bei aktivierter Zusatzregel werden ältere Tages- und Wochenkopien automatisch entfernt. Baseline und Kopplung bleiben erhalten.",13f,ui.muted))
+        fun field(title:String,key:String):EditText{
+            ui.add(policy,ui.label(title,14f,ui.muted))
+            val input=EditText(this)
+            input.inputType=android.text.InputType.TYPE_CLASS_NUMBER
+            input.setTextColor(ui.ink)
+            input.setText(p.getInt(key).toString())
+            ui.add(policy,input,0)
+            return input
+        }
+        val daily=field("Tageskopien · 3 bis 7","Daily")
+        val weekly=field("Wochenkopien · 1 bis 4","Weekly")
+        ui.add(policy,ui.button("Aufbewahrung speichern"){
+            val d=daily.text.toString().toIntOrNull()?:0
+            val w=weekly.text.toString().toIntOrNull()?:0
+            if(d !in 3..7||w !in 1..4){
+                Toast.makeText(this,"Bitte die Grenzwerte einhalten.",Toast.LENGTH_LONG).show()
+            }else{
+                val on=enabled.isChecked
+                val count=(b.getInt("Days")-d).coerceAtLeast(0)+(b.getInt("Weeks")-w).coerceAtLeast(0)
+                val values=JSONObject().put("Enabled",on).put("Daily",d).put("Weekly",w)
+                val msg=if(on)"Die neuesten $d Tages- und $w Wochenkopien behalten. Nach heutigem Stand fallen $count ältere Archive weg. Die Bereinigung kann in der nächsten Minute starten und lässt sich nicht rückgängig machen."
+                    else "Nur die zusätzliche Rotation ausschalten. Der bisherige Sicherungsplan bleibt aktiv."
+                AlertDialog.Builder(this).setTitle("Aufbewahrung für Haus $house").setMessage(msg)
+                    .setNegativeButton("Abbrechen",null).setPositiveButton(if(on)"Regel aktivieren" else "Ausschalten"){_,_->
+                        task("Speichere …"){
+                            client.request(house,"backup-policy",JSONObject().put("Policy",values))
+                            states[house]=client.status(house)
+                            "Aufbewahrung in Haus $house gespeichert."
+                        }
+                    }.show()
+            }
+        })
+    }
+
     private fun history(s:JSONObject){
+        clock(body,s)
         ui.add(body,ui.button(if(EventJob.enabled(this))"Handy-Meldungen ausschalten" else "Handy-Meldungen einschalten"){
             if(EventJob.enabled(this)){EventJob.schedule(this,false);draw()}
             else if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -197,7 +294,19 @@ class OpsActivity:Activity(){
         for(i in rows.length()-1 downTo 0){
             val event=rows.getJSONObject(i)
             val card=ui.card()
-            ui.add(card,ui.label(DateFormat.getDateTimeInstance().format(Date(1000L*event.getLong("At"))),13f,ui.accent,true),0)
+            val raw=1000L*event.getLong("At")
+            val shown=event.optLong("DisplayMs",raw)
+            val formatter=DateFormat.getDateTimeInstance()
+            val suffix=when{
+                !event.has("DisplayMs")->" · Routerzeit"
+                event.optBoolean("Estimated")->" · geschätzt"
+                else->" · Handyzeit"
+            }
+            ui.add(card,ui.label(formatter.format(Date(shown))+suffix,13f,ui.accent,true),0)
+            if(kotlin.math.abs(shown-raw)>60000L)
+                ui.add(card,ui.label("Original · "+formatter.format(Date(raw)),12f,ui.muted),4)
+            if(s.optJSONObject("Info")?.optJSONArray("Resolved")?.optBoolean(i)==true)
+                ui.add(card,ui.label("Behoben",13f,ui.success,true),6)
             ui.add(card,ui.label(event.getString("Message"),15f))
             ui.add(body,card)
         }

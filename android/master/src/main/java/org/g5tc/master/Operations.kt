@@ -1,6 +1,7 @@
 package org.g5tc.master
 
 import android.content.Context
+import android.os.SystemClock
 import org.g5tc.common.Vault
 import org.json.JSONObject
 
@@ -20,16 +21,64 @@ internal class Operations(context:Context){
     private val access=MasterAccess(context,Vault(context))
     private val routes=mutableMapOf<String,MasterRoute>()
 
+    private val clockCache=context.getSharedPreferences("eventTimes",Context.MODE_PRIVATE)
+
+    // Request extended status independently. A 0.7.0 peer only understands
+    // the original status reply while a two-house update is in progress.
+    fun status(house:String,check:String?=null):JSONObject{
+        val basic=request(house,if(check==null)"status" else "check",
+            if(check==null)JSONObject() else JSONObject().put("Channel",check))
+        if(basic.optString("Version")=="0.7.0")return basic
+        val details=runCatching{request(house,"inspect")}.getOrNull()?:return basic
+        if(details.optString("Version")!=basic.optString("Version"))return details
+        if(check!=null){
+            details.put("Offer",basic.optJSONObject("Offer"))
+            details.put("Available",basic.optBoolean("Available"))
+        }
+        return details
+    }
+
+    private fun measure(house:String,s:JSONObject,start:Long,end:Long,elapsed:Long){
+        val info=s.optJSONObject("Info")?:return
+        val delta=RouterClock.offset(info.optLong("NowMs"),start,end,elapsed)?:return
+        info.put("Offset",delta)
+        val rows=s.optJSONArray("Events")?:return
+        val ages=info.optJSONArray("Ages")
+        val prefix="h$house/"
+        val keys=mutableSetOf<String>()
+        val edit=clockCache.edit()
+        for(i in 0 until rows.length()){
+            val row=rows.getJSONObject(i)
+            val raw=row.getLong("At")*1000L
+            val key=prefix+raw+"/"+row.getString("Message").hashCode()
+            val age=ages?.optLong(i,-1L)?:-1L
+            val corrected=RouterClock.corrected(raw,start+(end-start)/2,age,delta)
+            val displayed=if(age>=0)corrected else clockCache.getLong(key,corrected)
+            // Preserve first estimate for legacy events across a later clock fix.
+            edit.putLong(key,displayed)
+            keys.add(key)
+            row.put("DisplayMs",displayed).put("Estimated",age<0)
+        }
+        clockCache.all.keys.filter{it.startsWith(prefix)&&it !in keys}.forEach{edit.remove(it)}
+        edit.apply()
+    }
+
     fun request(house:String,action:String="status",args:JSONObject=JSONObject()):JSONObject{
         val body=args.put("House",house).put("Action",action)
-        val write=action=="install" || action=="rules"
+        val write=action in setOf("install","rules","backup-policy","backup-now")
         val options=if(write)listOf(routes[house]?:error("Haus $house zuerst aktualisieren."))
             else access.routes(null).sortedBy{if(it.site.id==house)0 else 1}
         var failure:Exception?=null
         for(route in options){
             try{
-                val reply=access.connect(route).api.call("/v1/admin/ops",body)
+                val api=access.connect(route).api
+                val elapsed=SystemClock.elapsedRealtime()
+                val start=System.currentTimeMillis()
+                val reply=api.call("/v1/admin/ops",body)
+                val end=System.currentTimeMillis()
+                val duration=SystemClock.elapsedRealtime()-elapsed
                 check(reply.getString("House")==house){"Falsches Haus"}
+                if(action=="inspect")measure(house,reply,start,end,duration)
                 routes[house]=route
                 return reply
             }catch(e:Exception){

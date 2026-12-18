@@ -34,9 +34,34 @@ class EventJob:JobService(){
                 for(h in listOf("1","2")){
                     if(Thread.currentThread().isInterrupted)break
                     runCatching{
-                        val rows=client.request(h).optJSONArray("Events")?:return@runCatching
+                        val status=client.status(h)
+                        if(Thread.currentThread().isInterrupted||!enabled(this))return@runCatching
+                        val info=status.optJSONObject("Info")
+                        if(info!=null&&info.has("Offset")){
+                            val delta=info.getLong("Offset")
+                            val clockId=JOB+10+h.toInt()
+                            val nm=getSystemService(NotificationManager::class.java)
+                            val flag="clock-"+h
+                            if(RouterClock.warning(delta)){
+                                if(!prefs.getBoolean(flag,false)){
+                                    val intent=Intent(this,OpsActivity::class.java).putExtra("history",h)
+                                    val open=PendingIntent.getActivity(this,clockId,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                                    val warning=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_shield)
+                                        .setContentTitle("Haus $h · Zeitabweichung")
+                                        .setContentText(RouterClock.label(delta)+" gegenüber dem Handy")
+                                        .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open).build()
+                                    nm.notify(clockId,warning)
+                                    prefs.edit().putBoolean(flag,true).apply()
+                                }
+                            }else if(prefs.getBoolean(flag,false)){
+                                nm.cancel(clockId)
+                                prefs.edit().remove(flag).apply()
+                            }
+                        }
+                        val rows=status.optJSONArray("Events")?:return@runCatching
                         if(rows.length()==0)return@runCatching
                         val last=rows.getJSONObject(rows.length()-1)
+                        if(info?.optJSONArray("Resolved")?.optBoolean(rows.length()-1)==true)return@runCatching
                         val key=last.getLong("At").toString()+"-"+last.getString("Message").hashCode()
                         if(prefs.getString(h,null)==key||Thread.currentThread().isInterrupted||!enabled(this))return@runCatching
                         val intent=Intent(this,OpsActivity::class.java).putExtra("history",h)
