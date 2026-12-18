@@ -223,3 +223,40 @@ Release-Verfahren für Maintainer
 - Das signierte Format ist SHA256withRSA über G5TC-HOME-OTA-V1 plus LF
   gefolgt von den exakten Payload-Bytes. Ein Schlüsselwechsel benötigt
   eine vorab mit dem bisherigen Schlüssel signierte Übergangsversion.
+
+### Home Manager 0.7.1 und Master 0.8.1
+
+Das Update über den stabilen Kanal installiert zuerst Haus 2. Die App prüft
+Version, Update-Ergebnis, DNS und die gemeinsame Geräteliste vor Haus 1.
+Bei einem Abbruch den Status beider Häuser erneut abfragen. Die zusätzlichen
+Details werden separat mit der Aktion `inspect` geladen. Ein Gateway auf
+0.7.0 unterstützt diese Aktion erst nach seinem eigenen Update.
+
+Die Zeitangabe vergleicht den Router mit der Handyuhr. Abweichungen über
+60 Sekunden lösen eine Warnung aus. Die Messung entfällt bei mehr als fünf
+Sekunden Laufzeit oder einem erkannten Zeitsprung am Handy. Neue Ereignisse
+aus derselben Boot-Sitzung werden über die Routerlaufzeit datiert. Ältere
+Zeitangaben sind Schätzungen. Die App merkt sich die erste Zuordnung pro
+Handy. Routeruhr, Zeitzone, NITZ und Cron bleiben unverändert. Erst nach
+Abschluss einer laufenden Messreihe die Systemzeit korrigieren. Die neue
+Diagnoseübertragung ordnet Messwerte innerhalb eines Routerstarts nach
+Laufzeit, auch wenn dieselbe Uhrzeit zweimal vorkommt.
+
+Unter **Wartung → Backups** das Haus auswählen. Ein Tagesbackup nutzt
+das installierte backup-auto.sh. Ein vorhandenes Tagesarchiv bleibt bestehen.
+Die App prüft Protokoll und Archiv, jedoch keine Wiederherstellung.
+Eine bestätigte Sicherung markiert offene Backup-Fehler als behoben.
+Die zusätzliche Aufbewahrungsregel ist je Haus separat einzuschalten.
+Vorgeschlagen werden 7 Tages- und 4 Wochenkopien in Haus 1 sowie 4 und 2
+in Haus 2. Ältere Einträge können schon beim nächsten Prüflauf entfallen.
+Die bestehende Rotation im Cron-Skript gilt weiterhin. Baseline, Postpair
+und Archive anderer Häuser sind von der Zusatzregel ausgenommen.
+
+Nur mit der zweiten Option darf bei Platzmangel bis auf 3 Tages- und
+1 Wochenkopie reduziert werden. Das Programm zählt belegte Blöcke erst
+beim letzten Hardlink und plant die zusätzliche Kürzung nur, wenn sich
+damit die berechnete Startreserve erreichen lässt. Sie beträgt mindestens
+768 MiB und berücksichtigt bei größeren Archiven 512 MiB Reserve plus
+Archivgröße und 32 MiB Spielraum. Bei weiterem Platzmangel Sicherungen
+extern verifizieren und auslagern. Die Reserve ist keine Garantie für
+die Größe des nächsten Backups.

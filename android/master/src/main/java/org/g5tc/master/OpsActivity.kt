@@ -246,6 +246,14 @@ class OpsActivity:Activity(){
         }
         ui.add(policy,enabled)
         ui.add(policy,ui.label("Die bestehende Router-Rotation läuft weiter. Bei aktivierter Zusatzregel werden ältere Tages- und Wochenkopien automatisch entfernt. Baseline und Kopplung bleiben erhalten.",13f,ui.muted))
+        val flexible=CheckBox(this).apply{
+            text="Bei Platzmangel bis auf 3 Tages- und 1 Wochenkopie reduzieren"
+            setTextColor(ui.ink)
+            isChecked=p.optBoolean("Flexible")
+            isEnabled=enabled.isChecked
+        }
+        enabled.setOnCheckedChangeListener{_,on->flexible.isEnabled=on}
+        ui.add(policy,flexible)
         fun field(title:String,key:String):EditText{
             ui.add(policy,ui.label(title,14f,ui.muted))
             val input=EditText(this)
@@ -265,8 +273,10 @@ class OpsActivity:Activity(){
             }else{
                 val on=enabled.isChecked
                 val count=(b.getInt("Days")-d).coerceAtLeast(0)+(b.getInt("Weeks")-w).coerceAtLeast(0)
-                val values=JSONObject().put("Enabled",on).put("Daily",d).put("Weekly",w)
-                val msg=if(on)"Die neuesten $d Tages- und $w Wochenkopien behalten. Nach heutigem Stand fallen $count ältere Archive weg. Die Bereinigung kann in der nächsten Minute starten und lässt sich nicht rückgängig machen."
+                val extra=on&&flexible.isChecked
+                val values=JSONObject().put("Enabled",on).put("Daily",d).put("Weekly",w).put("Flexible",extra)
+                val msg=if(on)"Die neuesten $d Tages- und $w Wochenkopien behalten. Nach heutigem Stand fallen $count ältere Archive weg. Die Bereinigung kann in der nächsten Minute starten und lässt sich nicht rückgängig machen." +
+                    (if(extra)" Bei Platzmangel dürfen weitere Archive bis auf 3 Tageskopien und 1 Wochenkopie entfernt werden." else "")
                     else "Nur die zusätzliche Rotation ausschalten. Der bisherige Sicherungsplan bleibt aktiv."
                 AlertDialog.Builder(this).setTitle("Aufbewahrung für Haus $house").setMessage(msg)
                     .setNegativeButton("Abbrechen",null).setPositiveButton(if(on)"Regel aktivieren" else "Ausschalten"){_,_->

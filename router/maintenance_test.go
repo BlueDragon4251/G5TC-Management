@@ -25,6 +25,8 @@ func TestBackupEvents(t *testing.T){
   if _,changed:=updateBackupEvents(rows,backupView{State:st},autoEvent{});changed{t.Fatal("premature resolution or duplicate")}
  }
  if s,_:=classifyBackup("Backup completed: date",now,now,inventory{},false);s=="ok"{t.Fatal("missing archive")}
+ if st,_:=classifyBackup("Backup completed: date",now,now.Add(27*time.Hour),inv,false);st=="ok"{t.Fatal("stale success")}
+ if st,_:=classifyBackup("Backup completed: date\nBackup started: date\nERROR: failed",now,now,inv,false);st!="failed"{t.Fatal("newer failure")}
  s,_=classifyBackup("Backup completed: date",now,now,inv,false)
  rows,changed:=updateBackupEvents(rows,backupView{State:s},autoEvent{})
  if !changed||len(rows)!=2||!rows[0].Resolved||rows[1].Kind!="backup-resolved"{t.Fatal(rows)}
@@ -48,7 +50,7 @@ func TestManagedRetention(t *testing.T){
  files,_:=os.ReadDir(d);if len(files)!=8{t.Fatal(len(files))}
  if e=os.Symlink(week,path(1));e!=nil{t.Fatal(e)}
  if _,e=inventoryAt(d,"2");e==nil{t.Fatal("symlink accepted")}
- if (backupPolicy{true,1,1}).valid(){t.Fatal("retention too short")}
+ if (backupPolicy{Enabled:true,Daily:1,Weekly:1}).valid(){t.Fatal("retention too short")}
 }
 func TestDiagnosticRollback(t *testing.T){
  d:=t.TempDir();os.Chmod(d,0700)
@@ -67,4 +69,19 @@ func TestDiagnosticRollback(t *testing.T){
  if _,e=saveOrdered(d,[]string{before},now,diagSize,boot);e==nil{t.Fatal("older uptime accepted")}
  if _,e=saveOrdered(d,[]string{before},now,diagSize,digest("reboot"));e!=nil{t.Fatal(e)}
  if _,e=saveOrdered(d,[]string{after},now,diagSize,"bad");e==nil{t.Fatal("invalid boot")}
+}
+
+func TestSpacePlanReservesAndHardlinks(t *testing.T){
+ d:=t.TempDir();os.Chmod(d,0700)
+ for i:=1;i<=5;i++{
+  f:=filepath.Join(d,fmt.Sprintf("house1-daily-2026120%d.tar.gz.age",i))
+  if e:=os.WriteFile(f,[]byte("age-encryption.org/v1\n"+strings.Repeat("x",8192)),0600);e!=nil{t.Fatal(e)}
+  if i==1{if e:=os.Link(f,strings.Replace(f,"-daily-","-weekly-",1));e!=nil{t.Fatal(e)}}
+ }
+ inv,e:=inventoryAt(d,"1");if e!=nil{t.Fatal(e)}
+ p:=defaultPolicy("1");p.Enabled=true
+ if len(inv.spacePlan(p,startKiB-1))!=0{t.Fatal("extra deletion without explicit opt in")}
+ p.Flexible=true
+ if len(inv.spacePlan(p,startKiB-1))!=2{t.Fatal("weekly link frees no blocks")}
+ if len(inv.spacePlan(p,startKiB))!=0||len(inv.spacePlan(p,-1))!=0||len(inv.spacePlan(p,0))!=0{t.Fatal("unsafe cleanup")}
 }

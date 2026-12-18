@@ -27,6 +27,7 @@ const (
 )
 type backupPolicy struct {
  Enabled bool
+ Flexible bool
  Daily,Weekly int
 }
 type backupView struct {
@@ -39,8 +40,8 @@ type inventory struct{days,weeks []archive}
 var backupMu sync.Mutex
 var runningBackup syncatomic.Bool
 func defaultPolicy(h string)backupPolicy{
- if h=="2"{return backupPolicy{false,4,2}}
- return backupPolicy{false,7,4}
+ if h=="2"{return backupPolicy{Daily:4,Weekly:2}}
+ return backupPolicy{Daily:7,Weekly:4}
 }
 func (p backupPolicy) valid()bool{return p.Daily>=3&&p.Daily<=7&&p.Weekly>=1&&p.Weekly<=4}
 func policy(h string)backupPolicy{
@@ -87,6 +88,25 @@ func (inv inventory) expired(p backupPolicy)[]archive{
  if n:=len(inv.weeks)-p.Weekly;n>0{result=append(result,inv.weeks[:n]...)}
  return result
 }
+// Emergency rotation is a separate opt-in. Simulate unlinking oldest
+// archives first, counting blocks only once, after the final hardlink.
+// If the target cannot be reached, keep all still-in-policy archives.
+func (inv inventory) spacePlan(p backupPolicy,free int64)[]archive{
+ if !p.Enabled||!p.Flexible||!p.valid()||free<0||free>=inv.needed(){return nil}
+ floor:=backupPolicy{Enabled:true,Daily:3,Weekly:1}
+ var plan []archive
+ type inode struct{dev,ino uint64}
+ links:=map[inode]uint64{}
+ for _,a:=range inv.expired(floor){
+  st,ok:=a.info.Sys().(*syscall.Stat_t);if !ok{return nil}
+  key:=inode{uint64(st.Dev),uint64(st.Ino)}
+  links[key]++
+  plan=append(plan,a)
+  if links[key]==uint64(st.Nlink){free+=st.Blocks/2}
+  if free>=inv.needed(){return plan}
+ }
+ return nil
+}
 func (inv inventory) needed()int64{
  n:=int64(startKiB)
  for _,a:=range inv.days{
@@ -96,9 +116,12 @@ func (inv inventory) needed()int64{
  return n
 }
 func (inv inventory) rotate(p backupPolicy,today string)(int,error){
+ return inv.unlink(inv.expired(p),today)
+}
+func (inv inventory) unlink(plan []archive,today string)(int,error){
  if len(inv.days)==0||inv.days[len(inv.days)-1].day>today||len(inv.weeks)>0&&inv.weeks[len(inv.weeks)-1].day>today{return 0,errors.New("Archivdatum prüfen")}
  n:=0
- for _,a:=range inv.expired(p){
+ for _,a:=range plan{
   fi,e:=os.Lstat(a.path)
   if e!=nil||!fi.Mode().IsRegular()||!os.SameFile(a.info,fi)||a.info.Size()!=fi.Size()||!a.info.ModTime().Equal(fi.ModTime()){return n,errors.New("Archiv geändert")}
   // Unlink only this name. A retained weekly hardlink remains intact.
@@ -125,7 +148,9 @@ func readBackupLog()(string,time.Time){
 func classifyBackup(log string,stamp,now time.Time,inv inventory,busy bool)(string,string){
  if busy{return "running","Backup läuft"}
  if strings.TrimSpace(log)==""||stamp.IsZero(){return "unknown","Kein Abschlussprotokoll vorhanden"}
- if strings.Contains(log,"Backup completed:"){
+ if i:=strings.LastIndex(log,"Backup started:");i>=0{log=log[i:]}
+ if strings.Contains(log,"Backup completed:")&&!strings.Contains(log,"ERROR:"){
+  if now.Sub(stamp)>26*time.Hour||stamp.Sub(now)>3*time.Hour{return "unknown","Abschlussprotokoll veraltet oder Uhrzeit prüfen"}
   if len(inv.days)>0{
    last:=inv.days[len(inv.days)-1]
    if last.day==stamp.Format("20060102")||last.day==stamp.Add(-time.Hour).Format("20060102")&&last.info.ModTime().After(stamp.Add(-time.Hour)){
@@ -160,14 +185,26 @@ func maintenanceWindow(now time.Time)bool{
 func pruneBackups(h string)(int,error){
  p:=policy(h)
  if !p.Enabled{return 0,nil}
+ if site,_:=readTrim(ad+"/site");site!=h{return 0,errors.New("Standort stimmt nicht überein")}
  inv,e:=inventoryAt(backupDir,h)
- if e!=nil||len(inv.expired(p))==0{return 0,e}
+ if e!=nil{return 0,e}
+ if len(inv.expired(p))==0&&len(inv.spacePlan(p,storageKiB(backupDir)))==0{return 0,nil}
  if !maintenanceWindow(time.Now())||backupBusy(){return 0,errors.New("Wartung gesperrt")}
  if e=os.Mkdir(backupLock,0700);e!=nil{return 0,e}
  defer os.Remove(backupLock)
  inv,e=inventoryAt(backupDir,h);if e!=nil{return 0,e}
- n,e:=inv.rotate(p,time.Now().Format("20060102"))
- if n>0{event(fmt.Sprintf("Rotation · %d abgelaufene Archivnamen entfernt · %d MiB frei",n,storageKiB(backupDir)/1024))}
+ day:=time.Now().Format("20060102")
+ n,e:=inv.rotate(p,day)
+ if e==nil&&p.Flexible{
+  if current,err:=inventoryAt(backupDir,h);err==nil{
+   plan:=current.spacePlan(p,storageKiB(backupDir))
+   if len(plan)>0{
+    extra,err:=current.unlink(plan,day)
+    n+=extra;e=err
+   }
+  }else{e=err}
+ }
+ if n>0{event(fmt.Sprintf("Rotation · %d ältere Einträge entfernt · %d MiB frei",n,storageKiB(backupDir)/1024))}
  return n,e
 }
 func setPolicy(h string,p *backupPolicy)error{
@@ -208,6 +245,12 @@ func runBackup(h string,automatic bool)error{
   }
   if closeErr!=nil||os.Rename(f.Name(),backupLog)!=nil{event("Backup-Protokoll konnte nicht gespeichert werden");return}
   if err!=nil{recordBackup(backupView{State:"failed",Detail:"Skriptfehler",FreeMB:int(storageKiB(backupDir)/1024)});return}
+  // Only a completed script and matching on-disk archive can resolve an alert.
+  fresh,err:=inventoryAt(backupDir,h)
+  text,stamp:=readBackupLog()
+  result,_:=classifyBackup(text,stamp,time.Now(),fresh,false)
+  if err!=nil||result!="ok"{event("Backup-Ergebnis prüfen · Abschluss oder Archiv fehlt");return}
+  recordBackup(backupView{State:"ok"})
   if exists{event("Tagesarchiv bereits vorhanden · keine zweite Kopie erstellt")}else{event("Backup-Skript abgeschlossen")}
  }()
  return nil
@@ -215,7 +258,8 @@ func runBackup(h string,automatic bool)error{
 func maintainBackups(h string,a autoRules,state edge){
  if backupBusy()||!maintenanceWindow(time.Now()){return}
  b:=backupStatus(h)
- if b.Policy.Enabled&&b.Expired>0{
+ if b.State=="running"{return}
+ if b.Policy.Enabled&&(b.Expired>0||(b.Policy.Flexible&&b.FreeMB<b.NeededMB)){
   backupMu.Lock()
   _,e:=pruneBackups(h)
   backupMu.Unlock()
@@ -223,7 +267,7 @@ func maintainBackups(h string,a autoRules,state edge){
   b=backupStatus(h)
  }
  if b.State=="ok"||a.Backup&&b.State=="failed"{recordBackup(b)}
- if !a.Backup{return}
+ if !a.Backup||b.Days==0&&b.State=="unknown"{return}
  if state.rising("storage",b.FreeMB<b.NeededMB&&b.State!="failed"){
   event(fmt.Sprintf("Nächstes Backup gefährdet · %d MiB frei, %d MiB benötigt",b.FreeMB,b.NeededMB))
  }
