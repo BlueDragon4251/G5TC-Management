@@ -1,6 +1,9 @@
 name: Signed Android releases
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['release/router.json']
 permissions:
   contents: read
 concurrency:
@@ -81,3 +84,82 @@ jobs:
             dist/release/SHA256SUMS
             dist/release/SIGNER-SHA256
           if-no-files-found: error
+
+  router-build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Test and build versioned ARM64 daemon
+        working-directory: router
+        run: |
+          set -eu
+          go test -race ./...
+          test "$(go run . version)" = "$(jq -er .version ../release/router.json)"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o g5tc-home-manager .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: router-unsigned
+          path: router/g5tc-home-manager
+          retention-days: 1
+  router-sign:
+    needs: [router-build, sign]
+    if: github.ref == 'refs/heads/main'
+    environment: android-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: router-unsigned
+          path: dist/ota
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Sign only the domain-separated OTA manifest
+        env:
+          G5TC_SIGNING_KEY_B64: ${{ secrets.G5TC_SIGNING_KEY_B64 }}
+          G5TC_SIGNING_PASSWORD: ${{ secrets.G5TC_SIGNING_PASSWORD }}
+        run: bash scripts/sign-router.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Router-OTA-signed
+          path: dist/ota/
+  publish-router:
+    needs: router-sign
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Router-OTA-signed
+          path: ota
+      - name: Publish ARM64 binary first and signed channel index last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jq -er .Payload ota/catalog.json | base64 -d > manifest
+          ch=$(jq -er .Channel manifest)
+          ver=$(jq -er .Version manifest)
+          [[ "$ch" =~ ^(stable|beta|development)$ && "$ver" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          tag="ota-$ch"
+          name="g5tc-home-manager-$ver"
+          mv ota/g5tc-home-manager "ota/$name"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "G5TC Home Manager · $ch" --notes "Signed Linux ARM64 updates for G5TC Master." --latest=false
+          fi
+          gh release upload "$tag" "ota/$name" --clobber
+          gh release upload "$tag" ota/catalog.json --clobber
