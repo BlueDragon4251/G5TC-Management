@@ -40,7 +40,9 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  if q.House!=m.c.House||!validHouse(q.House){return nil,errors.New("Falscher Zielrouter")}
  v:=&opsResult{House:q.House,Version:version}
  switch q.Action{
- case "status","inspect":
+ case "status","inspect","clock-inspect":
+ case "clock-enable","clock-disable":
+  if e:=m.clockControl(q.Action=="clock-enable");e!=nil{return nil,e}
  case "backup-policy":
   if e:=setPolicy(q.House,q.Policy);e!=nil{return nil,e}
  case "backup-now":
@@ -65,6 +67,7 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  }
  v.Rules=loadRules()
  v.Update=loadUpdate()
- v.attachEvents(q.Action=="inspect")
+ v.attachEvents(q.Action=="inspect"||q.Action=="clock-inspect")
+ if q.Action=="clock-inspect"{clock:=m.clockStatus();v.Info.Clock=&clock}
  return v,nil
 }

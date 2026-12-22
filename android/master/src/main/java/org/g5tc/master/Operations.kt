@@ -35,6 +35,13 @@ internal class Operations(context:Context){
             details.put("Offer",basic.optJSONObject("Offer"))
             details.put("Available",basic.optBoolean("Available"))
         }
+        // The extra clock field is only sent on the new action. Older
+        // gateways keep decoding the ordinary inspect/status responses.
+        if(details.optString("Version") !in listOf("0.7.0","0.7.1")){
+            runCatching{request(house,"clock-inspect").optJSONObject("Info")?.optJSONObject("Clock")}.getOrNull()?.let{
+                details.optJSONObject("Info")?.put("Clock",it)
+            }
+        }
         return details
     }
 
@@ -65,7 +72,7 @@ internal class Operations(context:Context){
 
     fun request(house:String,action:String="status",args:JSONObject=JSONObject()):JSONObject{
         val body=args.put("House",house).put("Action",action)
-        val write=action in setOf("install","rules","backup-policy","backup-now")
+        val write=action in setOf("install","rules","backup-policy","backup-now","clock-enable","clock-disable")
         val options=if(write)listOf(routes[house]?:error("Haus $house zuerst aktualisieren."))
             else access.routes(null).sortedBy{if(it.site.id==house)0 else 1}
         var failure:Exception?=null

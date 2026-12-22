@@ -260,3 +260,41 @@ damit die berechnete Startreserve erreichen lässt. Sie beträgt mindestens
 Archivgröße und 32 MiB Spielraum. Bei weiterem Platzmangel Sicherungen
 extern verifizieren und auslagern. Die Reserve ist keine Garantie für
 die Größe des nächsten Backups.
+
+### Home Manager 0.8.0 (Beta) und Master 0.9.0
+
+Unter Wartung → Updates kann die UTC-Automatik **je Haus** eingeschaltet
+werden. Sie ist bei Installation und OTA zunächst deaktiviert. Zuerst Haus 2
+im Beta-Kanal aktualisieren, anschließend dort aktivieren. Haus 1 bleibt
+unverändert, bis er separat aktualisiert und aktiviert wird.
+
+Der Dienst wartet nach Start mindestens 90 Sekunden und vergleicht seine
+UTC-Zeit mit pool.ntp.org (UDP/123) und den HTTPS-Date-Antworten von
+github.com und www.google.com (TLS-Zertifikatsprüfung, keine Umleitungen,
+keine Cache-Antworten). Die drei Quellen müssen innerhalb von drei Sekunden
+übereinstimmen. Diese Abfragen verraten keine lokalen Gerätedaten, aber
+die öffentlichen Gegenstellen sehen die Internet-IP des Routers. Eine
+blockierte Quelle führt zur Warnung, nicht zum Stellen der Uhr. Bei
+erfolgreicher Prüfung erfolgt der nächste Vergleich nach 15 Minuten,
+anderenfalls nach zwei Minuten. Android zeigt weiterhin zusätzlich den
+unabhängigen Vergleich mit der Handyuhr.
+
+Korrekturen von höchstens 30 Sekunden oder der bekannte NITZ-Vorlauf
+von einer bzw. zwei Stunden (±15 Sekunden) sind erlaubt. Unter fünf
+Sekunden wird nichts gestellt. Es gibt mindestens 30 Minuten Abstand
+zwischen Stellversuchen im selben Dienstlauf. Backup-/OTA-Sperren, alte
+und neue UTC-/Ortszeit-Wartungsfenster (03–05 Uhr), Datumswechsel und
+Schutzpausen blockieren einen Zeitsprung. Auch abgelaufene Schutzpausen,
+die durch eine rückwärts gestellte Uhr wieder aktiv würden, werden
+berücksichtigt. NITZ-Konfiguration, Firewall, Mobilfunk- und DNS-Dienste
+bleiben unverändert. Die Firmware kann die Uhr erneut überschreiben;
+die Automatik prüft weiter, ohne einen Zeitkonflikt im Sekundentakt
+auszutragen.
+
+Nur die tatsächliche Systemuhr wird gestellt, nicht der herstellereigene
+SNTP-Status. Der Schalter und Status gehören zum Home Manager.
+Zum sofortigen Ausschalten kann die Option in der Master-App deaktiviert
+werden; alternativ entfernt root /data/g5tc-manager/clock.enabled.
+Das stellt die Uhr nicht zurück. Der erste Router-Neustart nach
+Aktivierung muss ausdrücklich am Gerät geprüft werden. Die Beta ist
+kein Ersatz für diese Prüfung.

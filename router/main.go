@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.7.1"
+ version = "0.8.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -65,6 +65,8 @@ type manager struct {
  cluster *cluster
  remote *remoteRuntime
  seen map[string]time.Time
+ clockMu sync.Mutex
+ clockState clockView
  management sync.Mutex
  dnsMu sync.Mutex
  wolMu sync.Mutex
@@ -433,6 +435,7 @@ func serve(c config)error{
  go m.tailDNSLoop()
  go m.confirmUpdate()
  go m.automationLoop()
+ go m.clockLoop()
  go func(){for{m.tick();time.Sleep(10*time.Second)}}()
  srv:=&http.Server{Handler:http.HandlerFunc(m.handler),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:150*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:8192,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
  log.Printf("Home Protect %s house %s listening locally on %s; DHCP lease format: %s",version,c.House,ln.Addr(),c.LeaseFormat)

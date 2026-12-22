@@ -17,6 +17,7 @@ type maintenance struct {
  Ages []int64
  Resolved []bool
  Backup backupView
+ Clock *clockView `json:",omitempty"`
 }
 var eventsMu sync.Mutex
 var bootID,_=readTrim("/proc/sys/kernel/random/boot_id")

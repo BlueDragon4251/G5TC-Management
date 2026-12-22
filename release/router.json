@@ -1,1 +1,1 @@
-{"channel":"stable","version":"0.7.1","notes":"Zeitvergleich mit dem Handy, Diagnose bei Zeitkorrekturen und automatische Entwarnung nach erfolgreichen Backups. Zusätzliche Rotation je Haus in Master 0.8.1 aktivierbar. Die Systemzeit bleibt unverändert."}
+{"channel":"beta","version":"0.8.0","notes":"Unabhängige UTC-Zeitprüfung und optionale automatische Korrektur je Haus. NTP plus zwei TLS-Zeitquellen, geschützte Wartungsfenster. Standardmäßig aus. Testrelease: zuerst nur Haus 2."}

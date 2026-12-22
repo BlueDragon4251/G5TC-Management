@@ -113,7 +113,7 @@ class OpsActivity:Activity(){
             val healthy=s.optBoolean("Healthy")
             ui.add(card,ui.label("Version "+s.getString("Version")+" · "+if(healthy)"DNS bereit" else "DNS prüfen",15f,if(healthy)ui.success else ui.warning))
             ui.add(card,ui.label(if(s.optBoolean("Synced"))"Geräteliste synchronisiert" else "Abgleich ausstehend",13f,ui.muted))
-            clock(card,s)
+            clock(card,s,true)
             val u=s.getJSONObject("Update")
             if(u.optString("Phase").isNotBlank())ui.add(card,ui.label(u.optString("Target")+" · "+u.optString("Detail"),14f,ui.accent))
             val f=s.optJSONObject("Offer")?:continue
@@ -190,16 +190,38 @@ class OpsActivity:Activity(){
         })
     }
 
-    private fun clock(parent:LinearLayout,s:JSONObject){
+    private fun clock(parent:LinearLayout,s:JSONObject,controls:Boolean=false){
         val info=s.optJSONObject("Info")?:return
         if(!info.has("Offset")){
-            ui.add(parent,ui.label("Zeitvergleich ungenau · erneut aktualisieren",13f,ui.warning))
-            return
+            ui.add(parent,ui.label("Handy-Zeitvergleich ungenau · erneut aktualisieren",13f,ui.warning))
+        }else{
+            val drift=info.getLong("Offset")
+            val color=if(RouterClock.warning(drift))ui.warning else ui.muted
+            ui.add(parent,ui.label(RouterClock.label(drift),14f,color,true))
+            if(RouterClock.warning(drift))ui.add(parent,ui.label("Referenz: Handyuhr. Diese Messung setzt keine Uhr.",13f,ui.muted),4)
         }
-        val drift=info.getLong("Offset")
-        val color=if(RouterClock.warning(drift))ui.warning else ui.muted
-        ui.add(parent,ui.label(RouterClock.label(drift),14f,color,true))
-        if(RouterClock.warning(drift))ui.add(parent,ui.label("Referenz ist die Handyuhr. Die Routerzeit bleibt unverändert.",13f,ui.muted),4)
+        val server=info.optJSONObject("Clock")?:return
+        val enabled=server.optBoolean("Enabled")
+        val state=server.optString("State")
+        val color=when(state){"ok","corrected"->ui.success;"disabled","waiting"->ui.muted;else->ui.warning}
+        ui.add(parent,ui.label("UTC-Automatik · "+server.optString("Detail"),14f,color,true))
+        if(server.optBoolean("Measured")){
+            ui.add(parent,ui.label("Letzter unabhängiger Vergleich: "+RouterClock.label(server.optLong("OffsetMs")),13f,ui.muted))
+        }
+        if(!controls)return
+        val target=s.getString("House")
+        ui.add(parent,ui.button(if(enabled)"UTC-Automatik ausschalten" else "UTC-Automatik einschalten"){
+            AlertDialog.Builder(this).setTitle("Haus $target · UTC-Automatik")
+                .setMessage(if(enabled)"Stoppt weitere automatische Zeitkorrekturen. Die aktuelle Uhrzeit bleibt erhalten."
+                    else "Prüft regelmäßig NTP und zwei HTTPS-Zeitquellen. Bei Übereinstimmung darf die Systemzeit korrigiert werden (auch rückwärts). Backups, OTA und Schutzpausen haben Vorrang. ZTE-Zeitdienste bleiben unverändert.")
+                .setNegativeButton("Abbrechen",null).setPositiveButton(if(enabled)"Ausschalten" else "Einschalten"){_,_->
+                    task("Speichere Zeitregel …"){
+                        client.request(target,if(enabled)"clock-disable" else "clock-enable")
+                        states[target]=client.status(target)
+                        if(enabled)"UTC-Automatik ausgeschaltet." else "UTC-Automatik aktiviert. Prüfung erfolgt im Hintergrund."
+                    }
+                }.show()
+        })
     }
 
     private fun backups(s:JSONObject){
