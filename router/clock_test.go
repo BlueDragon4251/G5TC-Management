@@ -3,6 +3,7 @@ package main
 import (
  "encoding/binary"
  "encoding/json"
+ "errors"
  "strings"
  "testing"
  "time"
@@ -58,4 +59,80 @@ func TestClockLegacyWire(t *testing.T){
  if strings.Contains(string(b),"Clock"){t.Fatal("legacy inspect changed")}
  b,_=json.Marshal(maintenance{Clock:&clockView{Enabled:true}})
  if !strings.Contains(string(b),"Clock"){t.Fatal("missing explicit clock details")}
+}
+
+func TestClockQuorumAfterNITZBoot(t *testing.T){
+ now:=time.Now()
+ ref:=now.Add(-3598*time.Second).UTC()
+ reading:=func(offset,age time.Duration)sourceReading{
+  return sourceReading{sample:clockSample{ref.Add(offset-age),now.Add(-age)}}
+ }
+ primary:=reading(0,2*time.Second)
+ missing:=sourceReading{err:errors.New("unavailable")}
+ good:=reading(0,time.Second)
+ stale:=reading(-9*time.Second,0)
+ cases:=[]struct{
+  name string
+  ntp sourceReading
+  readings []sourceReading
+  want bool
+ }{
+  {"frozen GitHub",primary,[]sourceReading{good,good,missing,stale},true},
+  {"backup pair",primary,[]sourceReading{missing,good,good,stale},true},
+  {"GitHub fallback",primary,[]sourceReading{good,missing,missing,good},true},
+  {"only Microsoft group",primary,[]sourceReading{missing,missing,good,good},false},
+  {"only one HTTPS",primary,[]sourceReading{good,missing,missing,missing},false},
+  {"missing NTP",missing,[]sourceReading{good,good,good,good},false},
+  {"outlying NTP",stale,[]sourceReading{good,good,good,good},false},
+  {"exact boundary",primary,[]sourceReading{good,reading(3*time.Second,0),missing,missing},true},
+  {"outside boundary",primary,[]sourceReading{good,reading(3*time.Second+1,0),missing,missing},false},
+  {"inconsistent pair",primary,[]sourceReading{reading(-2*time.Second,0),reading(2*time.Second,0),missing,missing},false},
+  {"expired corroboration",primary,[]sourceReading{good,reading(0,26*time.Second),missing,stale},false},
+  {"expired NTP",reading(0,26*time.Second),[]sourceReading{good,good,good,good},false},
+ }
+ for _,tc:=range cases{
+  t.Run(tc.name,func(t *testing.T){
+   target,detail,err:=selectClock(tc.ntp,tc.readings,now)
+   if (err==nil)!=tc.want{t.Fatal(detail,err)}
+   if !tc.want&&!target.utc.IsZero(){t.Fatal("target on failure")}
+   if tc.want&&(target!=primary.sample||!target.at(now).Equal(ref)||!clockAllowed(target.at(now).Sub(now))){t.Fatal(target)}
+   if tc.name=="frozen GitHub"&&(!strings.Contains(detail,"GitHub -9.0 s")||!strings.Contains(detail,"Google + Cloudflare")){t.Fatal(detail)}
+  })
+ }
+}
+
+func TestClockParallelCollection(t *testing.T){
+ n:=len(clockOrigins)+1
+ started:=make(chan string,n)
+ release:=make(chan struct{})
+ defer func(){if release!=nil{close(release)}}()
+ barrier:=release
+ ready:=make(chan bool,1)
+ sample:=func(url string)(clockSample,error){
+  started<-url
+  <-barrier
+  return clockSample{utc:time.Unix(int64(len(url)),0)},nil
+ }
+ go func(){
+  ntp,readings:=collectClock(func()(clockSample,error){return sample("ntp")},sample)
+  ok:=ntp.sample.utc.Unix()==3&&len(readings)==len(clockOrigins)
+  for i,r:=range readings{ok=ok&&r.sample.utc.Unix()==int64(len(clockOrigins[i].url))}
+  ready<-ok
+ }()
+ deadline:=time.After(5*time.Second)
+ seen:=map[string]bool{}
+ for i:=0;i<n;i++{
+  select{
+  case url:=<-started:
+   if seen[url]{t.Fatal("duplicate source",url)}
+   seen[url]=true
+  case <-deadline:t.Fatal("not all sources started in parallel")
+  }
+ }
+ close(release)
+ release=nil
+ select{
+ case ok:=<-ready:if !ok{t.Fatal("source mismatch")}
+ case <-deadline:t.Fatal("collection did not finish")
+ }
 }

@@ -261,22 +261,24 @@ Archivgröße und 32 MiB Spielraum. Bei weiterem Platzmangel Sicherungen
 extern verifizieren und auslagern. Die Reserve ist keine Garantie für
 die Größe des nächsten Backups.
 
-### Home Manager 0.8.0 (Beta) und Master 0.9.0
+### Home Manager 0.8.1 (Beta) und Master 0.9.0
 
 Unter Wartung → Updates kann die UTC-Automatik **je Haus** eingeschaltet
-werden. Sie ist bei Installation und OTA zunächst deaktiviert. Zuerst Haus 2
+werden. Ohne frühere Aktivierung ist sie aus. Bei OTA bleibt die Einstellung erhalten. Zuerst Haus 2
 im Beta-Kanal aktualisieren, anschließend dort aktivieren. Haus 1 bleibt
 unverändert, bis er separat aktualisiert und aktiviert wird.
 
-Der Dienst wartet nach Start mindestens 90 Sekunden und vergleicht seine
-UTC-Zeit mit pool.ntp.org (UDP/123) und den HTTPS-Date-Antworten von
-github.com und www.google.com (TLS-Zertifikatsprüfung, keine Umleitungen,
-keine Cache-Antworten). Die drei Quellen müssen innerhalb von drei Sekunden
-übereinstimmen. Diese Abfragen verraten keine lokalen Gerätedaten, aber
-die öffentlichen Gegenstellen sehen die Internet-IP des Routers. Eine
-blockierte Quelle führt zur Warnung, nicht zum Stellen der Uhr. Bei
-erfolgreicher Prüfung erfolgt der nächste Vergleich nach 15 Minuten,
-anderenfalls nach zwei Minuten. Android zeigt weiterhin zusätzlich den
+Nach mindestens 90 Sekunden fragt der Dienst pool.ntp.org (UDP/123) und
+vier HTTPS-Quellen parallel ab (Google, Cloudflare, Microsoft und GitHub).
+Alle HTTPS-Abfragen prüfen TLS-Zertifikate, lehnen Umleitungen und positive
+Age-Werte ab und verwenden eine zufällige Anfragekennung. Die Gegenstellen
+sehen die öffentliche Internet-IP. Es werden keine lokalen Gerätedaten gesendet.
+
+NTP und zwei HTTPS-Anbieter müssen jeweils paarweise bis auf drei Sekunden
+übereinstimmen. GitHub und Microsoft zählen zusammen höchstens einmal.
+Ohne passendes Paar bleibt die Uhr unverändert. Die App zeigt das gewählte
+Paar und die Abweichungen zu NTP im Status. Nach bestätigter UTC prüft der
+Dienst nach 15 Minuten, sonst nach zwei Minuten erneut. Android zeigt den
 unabhängigen Vergleich mit der Handyuhr.
 
 Korrekturen von höchstens 30 Sekunden oder der bekannte NITZ-Vorlauf

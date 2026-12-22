@@ -113,19 +113,89 @@ func clockConsensus(samples []clockSample,now time.Time)(time.Time,error){
  if len(samples)!=3{return time.Time{},errors.New("Drei Zeitquellen erforderlich")}
  var times [3]time.Time
  for i,s:=range samples{
-  if s.utc.IsZero()||s.received.IsZero()||now.Sub(s.received)<0||now.Sub(s.received)>25*time.Second{return time.Time{},errors.New("Zeitmessung veraltet")}
+  if !freshClock(s,now){return time.Time{},errors.New("Zeitmessung veraltet")}
   times[i]=s.at(now)
  }
  for i:=range times{for j:=i+1;j<len(times);j++{if clockAbs(times[i].Sub(times[j]))>3*time.Second{return time.Time{},errors.New("Zeitquellen widersprechen sich")}}}
  return times[0],nil // highest resolution: NTP, corroborated by TLS
 }
-func clockTarget()(clockSample,error){
- ntp,e:=sampleNTP();if e!=nil{return clockSample{},errors.New("NTP-Anfrage fehlgeschlagen")}
- a,e:=sampleHTTPS("https://github.com/");if e!=nil{return clockSample{},errors.New("HTTPS-Zeitvergleich GitHub fehlgeschlagen")}
- b,e:=sampleHTTPS("https://www.google.com/generate_204");if e!=nil{return clockSample{},errors.New("HTTPS-Zeitvergleich Google fehlgeschlagen")}
- now:=time.Now()
- target,e:=clockConsensus([]clockSample{ntp,a,b},now)
- return clockSample{target,now},e
+// GitHub and Microsoft share an operator group and cannot form a pair.
+type clockOrigin struct { name, group, url string }
+var clockOrigins = [...]clockOrigin{
+ {"Google","google","https://www.google.com/generate_204"},
+ {"Cloudflare","cloudflare","https://www.cloudflare.com/cdn-cgi/trace"},
+ {"Microsoft","microsoft","https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration"},
+ {"GitHub","microsoft","https://github.com/"},
+}
+
+type sourceReading struct {
+ sample clockSample
+ err error
+}
+
+// All calls have independent, bounded deadlines. Channels preserve the
+// source identity regardless of completion order.
+func collectClock(ntp func()(clockSample,error),https func(string)(clockSample,error))(sourceReading,[]sourceReading){
+ primary:=make(chan sourceReading,1)
+ go func(){
+  s,e:=ntp()
+  primary<-sourceReading{s,e}
+ }()
+ pending:=make([]chan sourceReading,len(clockOrigins))
+ for i,origin:=range clockOrigins{
+  ch:=make(chan sourceReading,1)
+  pending[i]=ch
+  go func(url string,out chan<- sourceReading){
+   s,e:=https(url)
+   out<-sourceReading{s,e}
+  }(origin.url,ch)
+ }
+ readings:=make([]sourceReading,len(pending))
+ for i,ch:=range pending{readings[i]=<-ch}
+ return <-primary,readings
+}
+
+func freshClock(s clockSample,now time.Time)bool{
+ age:=now.Sub(s.received)
+ return !s.utc.IsZero()&&!s.received.IsZero()&&age>=0&&age<=25*time.Second
+}
+
+// NTP is mandatory. Require a mutually consistent triple at one instant,
+// never average outliers or count two endpoints of the same operator.
+func selectClock(primary sourceReading,readings []sourceReading,now time.Time)(clockSample,string,error){
+ if primary.err!=nil||!freshClock(primary.sample,now){
+  return clockSample{},"",errors.New("NTP-Anfrage fehlgeschlagen oder veraltet")
+ }
+ if len(readings)!=len(clockOrigins){return clockSample{},"",errors.New("Zeitvergleich unvollständig")}
+ ref:=primary.sample.at(now)
+ var details []string
+ var chosen string
+ for i,r:=range readings{
+  origin:=clockOrigins[i]
+  if r.err!=nil||!freshClock(r.sample,now){
+   details=append(details,origin.name+" fehlt")
+   continue
+  }
+  delta:=r.sample.at(now).Sub(ref)
+  details=append(details,fmt.Sprintf("%s %+.1f s",origin.name,delta.Seconds()))
+  if chosen!=""{continue}
+  for j,other:=range readings[:i]{
+   if other.err!=nil||clockOrigins[j].group==origin.group{continue}
+   if _,e:=clockConsensus([]clockSample{primary.sample,other.sample,r.sample},now);e==nil{
+    chosen=clockOrigins[j].name+" + "+origin.name
+    break
+   }
+  }
+ }
+ report:="Abweichung zu NTP: "+strings.Join(details,", ")
+ if chosen==""{return clockSample{},report,errors.New("Keine zwei unabhängigen HTTPS-Bestätigungen")}
+ // Keep the original receipt time for the final age check under lock.
+ return primary.sample,chosen+" · "+report,nil
+}
+
+func clockTarget()(clockSample,string,error){
+ primary,readings:=collectClock(sampleNTP,sampleHTTPS)
+ return selectClock(primary,readings,time.Now())
 }
 // Allow seconds-scale adjustments, or the observed Austrian NITZ offset.
 // Never repair an arbitrary bad date, or jump forward by hours.
@@ -195,9 +265,10 @@ func (m *manager) clockLoop(){
   if !clockEnabled(m.c.House){lastCheck=time.Time{};lastState="";continue}
   if time.Since(started)<90*time.Second||(!lastCheck.IsZero()&&time.Since(lastCheck)<interval){continue}
   lastCheck=time.Now()
-  target,e:=clockTarget()
+  target,report,e:=clockTarget()
   v:=clockView{Enabled:true,State:"failed"}
   if e!=nil{v.Detail=e.Error()}else{v=m.correctClock(target,&lastStep)}
+  if report!=""&&v.State!="disabled"{v.Detail+=" · "+report}
   m.clockMu.Lock()
   enabled:=clockEnabled(m.c.House)
   if enabled{m.clockState=v}
@@ -206,7 +277,7 @@ func (m *manager) clockLoop(){
   interval=2*time.Minute
   switch v.State{
   case "ok":interval=15*time.Minute
-   if lastState=="failed"||lastState=="blocked"{event("UTC-Zeitprüfung wieder erfolgreich")}
+   if lastState=="failed"||lastState=="blocked"{event("UTC-Zeitprüfung wieder erfolgreich · "+v.Detail)}
   case "corrected":event(v.Detail)
   case "failed","blocked":if lastState!=v.State{event("UTC-Zeitprüfung · "+v.Detail)}
   case "deferred":if lastState!=v.State&&v.Measured&&clockAbs(time.Duration(v.OffsetMs)*time.Millisecond)>time.Minute{event("UTC-Korrektur verschoben · "+v.Detail)}
