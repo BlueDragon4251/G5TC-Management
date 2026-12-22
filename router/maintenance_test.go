@@ -82,6 +82,32 @@ func TestSpacePlanReservesAndHardlinks(t *testing.T){
  p:=defaultPolicy("1");p.Enabled=true
  if len(inv.spacePlan(p,startKiB-1))!=0{t.Fatal("extra deletion without explicit opt in")}
  p.Flexible=true
- if len(inv.spacePlan(p,startKiB-1))!=2{t.Fatal("weekly link frees no blocks")}
+ plan:=inv.spacePlan(p,startKiB-1)
+ if len(plan)!=1||plan[0].day!="20261202"{t.Fatal("unproductive unlink",plan)}
  if len(inv.spacePlan(p,startKiB))!=0||len(inv.spacePlan(p,-1))!=0||len(inv.spacePlan(p,0))!=0{t.Fatal("unsafe cleanup")}
+}
+
+func TestPressureKeepsProtectedNamesAndRechecksInventory(t *testing.T){
+ dir:=t.TempDir()
+ if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ name:=func(kind string,n int)string{return filepath.Join(dir,fmt.Sprintf("house2-%s-202612%02d.tar.gz.age",kind,n))}
+ data:=[]byte("age-encryption.org/v1\n"+strings.Repeat("x",8192))
+ for n:=1;n<=6;n++{if e:=os.WriteFile(name("daily",n),data,0600);e!=nil{t.Fatal(e)}}
+ for _,n:=range []int{1,6}{if e:=os.Link(name("daily",n),name("weekly",n));e!=nil{t.Fatal(e)}}
+ if e:=os.Link(name("daily",2),name("baseline",2));e!=nil{t.Fatal(e)}
+ p:=backupPolicy{true,true,7,4}
+ inv,e:=inventoryAt(dir,"2");if e!=nil{t.Fatal(e)}
+ plan:=inv.spacePlan(p,startKiB-1)
+ if len(plan)!=1||plan[0].path!=name("daily",3){t.Fatal("expected only oldest independent file",plan)}
+ if e=os.Link(name("daily",3),name("postpair",3));e!=nil{t.Fatal(e)}
+ if n,e:=inv.unlink(plan,"20261222");n!=0||e==nil{t.Fatal("modified link count")}
+ inv,e=inventoryAt(dir,"2");if e!=nil{t.Fatal(e)}
+ plan=inv.spacePlan(p,startKiB-1)
+ if len(plan)!=2||plan[0].day!="20261201"||plan[1].day!="20261201"{t.Fatal("need both eligible names",plan)}
+ if n,e:=inv.unlink(plan,"20261222");n!=2||e!=nil{t.Fatal(n,e)}
+ inv,e=inventoryAt(dir,"2");if e!=nil{t.Fatal(e)}
+ if len(inv.days)!=5||len(inv.weeks)!=1||len(inv.spacePlan(p,startKiB-1))!=0{t.Fatal("retained links must not count")}
+ for _,path:=range []string{name("baseline",2),name("postpair",3),name("weekly",6),name("daily",4),name("daily",5),name("daily",6)}{
+  if _,e=os.Stat(path);e!=nil{t.Fatal(path,e)}
+ }
 }

@@ -300,3 +300,36 @@ werden; alternativ entfernt root /data/g5tc-manager/clock.enabled.
 Das stellt die Uhr nicht zurück. Der erste Router-Neustart nach
 Aktivierung muss ausdrücklich am Gerät geprüft werden. Die Beta ist
 kein Ersatz für diese Prüfung.
+
+### Home Manager 0.8.2 (Beta) und Master 0.9.1
+
+Die erste Installation merkt sich die Linux-Boot-ID. Ein neuer Dienstprozess,
+ein OTA-Update oder die Erstinstallation löst keinen Routerneustart und keine
+Startmeldung aus. Bei geänderter Boot-ID misst der Manager ab Systemstart
+über /proc/uptime. Er prüft rund alle zehn Sekunden den lokalen DNS-Probe,
+das aktive Tailscale-Interface mit der erwarteten IP, einen bestätigten
+Geräteabgleich innerhalb der letzten 30 Sekunden und bei aktivierter
+UTC-Automatik deren unabhängiges Ergebnis. Der Verlauf meldet die erste
+gemeinsame Bereitschaft oder nach zehn Minuten die offenen Punkte. Wenn der
+Dienst erst später startet, gibt es keine rückwirkende Bestätigung.
+Eine deaktivierte UTC-Automatik wird als aus ausgewiesen. Für einen Bericht
+muss der Manager laufen und auf /data schreiben können. Das Verfahren ist
+kein externer Ausfallmelder. Es löst weder Neustarts noch Zeitänderungen aus.
+
+Master 0.9.0 zeigt den Bericht bereits im Verlauf. Master 0.9.1 prüft bei
+aktivierten Handy-Meldungen zusätzlich den letzten Startbericht im Verlauf
+separat vom neuesten allgemeinen Ereignis. Die Anzeige hängt vom Android-
+Abruf und der Erreichbarkeit ab. Es bleiben bis zu 48 Ereignisse gespeichert.
+
+Die Aufbewahrung bleibt ein Opt-in je Haus. Die Zahlen begrenzen zunächst
+die regulären Einträge unabhängig vom freien Speicher. Die zweite Option
+erlaubt zusätzliche Kürzungen bei Platzmangel. Sie bevorzugt ältere
+Tagesarchive ohne geschützte Hardlinks. Alle Namen einer Datei müssen
+löschbar sein, damit die Platzregel sie berücksichtigt. Für ein Archiv, das
+z. B. auch als geschützte Wochenkopie erhalten bleiben muss, wird kein
+Speichergewinn angenommen. Vor dem Löschen wird der Bestand erneut geprüft.
+Die Platzregel schützt die jüngsten drei Tagesnamen und den jüngsten
+Wochennamen, sofern vorhanden. Diese können dieselben Daten enthalten.
+Die reguläre Rotation und das vorhandene Cron-Skript bleiben eigenständig.
+Bei 7 Tages- und 4 Wochenkopien wird im Rahmen der bisherigen Obergrenzen
+möglichst lange aufbewahrt. Gelöschte Kopien lassen sich nicht zurückholen.

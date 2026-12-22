@@ -60,17 +60,28 @@ class EventJob:JobService(){
                         }
                         val rows=status.optJSONArray("Events")?:return@runCatching
                         if(rows.length()==0)return@runCatching
-                        val last=rows.getJSONObject(rows.length()-1)
-                        if(info?.optJSONArray("Resolved")?.optBoolean(rows.length()-1)==true)return@runCatching
-                        val key=last.getLong("At").toString()+"-"+last.getString("Message").hashCode()
-                        if(prefs.getString(h,null)==key||Thread.currentThread().isInterrupted||!enabled(this))return@runCatching
-                        val intent=Intent(this,OpsActivity::class.java).putExtra("history",h)
-                        val pi=PendingIntent.getActivity(this,h.toInt(),intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                        val notification=Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_shield)
-                            .setContentTitle("G5TC · Haus $h").setContentText(last.getString("Message"))
-                            .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pi).build()
-                        getSystemService(NotificationManager::class.java).notify(JOB+h.toInt(),notification)
-                        prefs.edit().putString(h,key).apply()
+                        val messages=List(rows.length()){i->rows.getJSONObject(i).getString("Message")}
+                        val boot=BootAlerts.latest(messages)
+                        fun post(index:Int,isBoot:Boolean){
+                            val row=rows.getJSONObject(index)
+                            val text=messages[index]
+                            val key=row.getLong("At").toString()+"-"+text.hashCode()
+                            val slot=if(isBoot)"boot-$h" else h
+                            val resolved=info?.optJSONArray("Resolved")?.optBoolean(index)==true
+                            if(!BootAlerts.shouldNotify(key,prefs.getString(slot,null),resolved))return
+                            if(Thread.currentThread().isInterrupted||!enabled(this@EventJob))return
+                            val id=JOB+h.toInt()+(if(isBoot)20 else 0)
+                            val intent=Intent(this@EventJob,OpsActivity::class.java).putExtra("history",h)
+                            val pi=PendingIntent.getActivity(this@EventJob,id,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                            val notification=Notification.Builder(this@EventJob,CHANNEL).setSmallIcon(R.drawable.ic_shield)
+                                .setContentTitle("G5TC · Haus $h").setContentText(text)
+                                .setStyle(Notification.BigTextStyle().bigText(text))
+                                .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pi).build()
+                            getSystemService(NotificationManager::class.java).notify(id,notification)
+                            prefs.edit().putString(slot,key).apply()
+                        }
+                        if(boot>=0)post(boot,true)
+                        if(boot!=messages.lastIndex)post(messages.lastIndex,false)
                     }
                 }
             }finally{

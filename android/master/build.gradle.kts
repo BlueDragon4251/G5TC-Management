@@ -9,8 +9,8 @@ android {
         applicationId = "org.g5tc.master"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.9.0"
+        versionCode = 14
+        versionName = "0.9.1"
     }
     sourceSets.getByName("main").java.srcDir("../common/src/main/java")
     sourceSets.getByName("main").res.srcDir("../common/src/main/res")

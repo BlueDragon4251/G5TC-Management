@@ -88,22 +88,44 @@ func (inv inventory) expired(p backupPolicy)[]archive{
  if n:=len(inv.weeks)-p.Weekly;n>0{result=append(result,inv.weeks[:n]...)}
  return result
 }
-// Emergency rotation is a separate opt-in. Simulate unlinking oldest
-// archives first, counting blocks only once, after the final hardlink.
-// If the target cannot be reached, keep all still-in-policy archives.
+// A daily and a weekly name can refer to the same encrypted file.
+// Keep whole groups if any link is protected or lives outside the inventory.
+type archiveInode struct { dev,ino uint64 }
+type reclaimGroup struct {
+ names []archive
+ links uint64
+ kib int64
+}
 func (inv inventory) spacePlan(p backupPolicy,free int64)[]archive{
- if !p.Enabled||!p.Flexible||!p.valid()||free<0||free>=inv.needed(){return nil}
+ target:=inv.needed()
+ if !p.Enabled||!p.Flexible||!p.valid()||free<0||free>=target{return nil}
  floor:=backupPolicy{Enabled:true,Daily:3,Weekly:1}
- var plan []archive
- type inode struct{dev,ino uint64}
- links:=map[inode]uint64{}
+ var groups []*reclaimGroup
+ index:=map[archiveInode]*reclaimGroup{}
  for _,a:=range inv.expired(floor){
   st,ok:=a.info.Sys().(*syscall.Stat_t);if !ok{return nil}
-  key:=inode{uint64(st.Dev),uint64(st.Ino)}
-  links[key]++
-  plan=append(plan,a)
-  if links[key]==uint64(st.Nlink){free+=st.Blocks/2}
-  if free>=inv.needed(){return plan}
+  key:=archiveInode{uint64(st.Dev),uint64(st.Ino)}
+  g:=index[key]
+  if g==nil{
+   g=&reclaimGroup{links:uint64(st.Nlink),kib:st.Blocks/2}
+   index[key]=g
+   groups=append(groups,g)
+  }
+  g.names=append(g.names,a)
+ }
+ // Prefer the oldest unshared daily files, then use older weekly copies.
+ // An unattainable target must never trigger emergency deletion.
+ var plan []archive
+ for _,weekly:=range []bool{false,true}{
+  for _,g:=range groups{
+   if g.kib<=0||uint64(len(g.names))!=g.links{continue}
+   hasWeek:=false
+   for _,a:=range g.names{if strings.Contains(filepath.Base(a.path),"-weekly-"){hasWeek=true}}
+   if hasWeek!=weekly{continue}
+   plan=append(plan,g.names...)
+   free+=g.kib
+   if free>=target{return plan}
+  }
  }
  return nil
 }
@@ -111,7 +133,7 @@ func (inv inventory) needed()int64{
  n:=int64(startKiB)
  for _,a:=range inv.days{
   // Preserve at least 512 MiB after a backup even if archive sizes grow.
-  if want:=reserveKiB+a.info.Size()/1024+32768;want>n{n=want}
+  if want:=reserveKiB+(a.info.Size()+1023)/1024+32768;want>n{n=want}
  }
  return n
 }
@@ -120,6 +142,19 @@ func (inv inventory) rotate(p backupPolicy,today string)(int,error){
 }
 func (inv inventory) unlink(plan []archive,today string)(int,error){
  if len(inv.days)==0||inv.days[len(inv.days)-1].day>today||len(inv.weeks)>0&&inv.weeks[len(inv.weeks)-1].day>today{return 0,errors.New("Archivdatum prüfen")}
+ // Validate every protected and selected file before the first removal.
+ if len(plan)==0{return 0,nil}
+ for _,list:=range [][]archive{inv.days,inv.weeks}{
+  for _,a:=range list{
+   cur,e:=os.Lstat(a.path)
+   if e!=nil||!cur.Mode().IsRegular()||!os.SameFile(a.info,cur)||a.info.Size()!=cur.Size()||!a.info.ModTime().Equal(cur.ModTime()){
+    return 0,errors.New("Archivbestand geändert")
+   }
+   old,ok:=a.info.Sys().(*syscall.Stat_t)
+   st,valid:=cur.Sys().(*syscall.Stat_t)
+   if !ok||!valid||old.Nlink!=st.Nlink||old.Blocks!=st.Blocks{return 0,errors.New("Archivverknüpfung geändert")}
+  }
+ }
  n:=0
  for _,a:=range plan{
   fi,e:=os.Lstat(a.path)
@@ -174,6 +209,15 @@ func backupStatus(h string)backupView{
  if b.Days>0{b.Last=inv.days[b.Days-1].day}
  log,stamp:=readBackupLog()
  b.State,b.Detail=classifyBackup(log,stamp,time.Now(),inv,backupBusy())
+ if b.Policy.Enabled&&b.Policy.Flexible&&b.State!="running"&&b.FreeMB<b.NeededMB{
+  if b.Expired>0{
+   b.Detail+=" · Aufbewahrungsregel ausstehend"
+  }else if n:=len(inv.spacePlan(b.Policy,storageKiB(backupDir)));n>0{
+   b.Detail+=fmt.Sprintf(" · Platzregel plant %d ältere Einträge",n)
+  }else{
+   b.Detail+=" · Platzregel reicht nicht aus, Archive auslagern"
+  }
+ }
  return b
 }
 func maintenanceWindow(now time.Time)bool{
@@ -190,10 +234,15 @@ func pruneBackups(h string)(int,error){
  if e!=nil{return 0,e}
  if len(inv.expired(p))==0&&len(inv.spacePlan(p,storageKiB(backupDir)))==0{return 0,nil}
  if !maintenanceWindow(time.Now())||backupBusy(){return 0,errors.New("Wartung gesperrt")}
+ ota,e:=takeUpdateLock();if e!=nil{return 0,errors.New("OTA läuft")}
+ defer ota.Close()
+ if !maintenanceWindow(time.Now()){return 0,errors.New("Wartung gesperrt")}
  if e=os.Mkdir(backupLock,0700);e!=nil{return 0,e}
  defer os.Remove(backupLock)
  inv,e=inventoryAt(backupDir,h);if e!=nil{return 0,e}
  day:=time.Now().Format("20060102")
+ before:=storageKiB(backupDir)
+ if before<0{return 0,errors.New("Speicher nicht messbar")}
  n,e:=inv.rotate(p,day)
  if e==nil&&p.Flexible{
   if current,err:=inventoryAt(backupDir,h);err==nil{
@@ -204,7 +253,11 @@ func pruneBackups(h string)(int,error){
    }
   }else{e=err}
  }
- if n>0{event(fmt.Sprintf("Rotation · %d ältere Einträge entfernt · %d MiB frei",n,storageKiB(backupDir)/1024))}
+ if n>0{
+  after:=storageKiB(backupDir)
+  if after<0{return n,errors.New("Freier Speicher nicht messbar")}
+  event(fmt.Sprintf("Rotation · %d ältere Einträge entfernt · vorher %d MiB, jetzt %d MiB frei",n,before/1024,after/1024))
+ }
  return n,e
 }
 func setPolicy(h string,p *backupPolicy)error{

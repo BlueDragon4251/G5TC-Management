@@ -213,7 +213,7 @@ class OpsActivity:Activity(){
         ui.add(parent,ui.button(if(enabled)"UTC-Automatik ausschalten" else "UTC-Automatik einschalten"){
             AlertDialog.Builder(this).setTitle("Haus $target · UTC-Automatik")
                 .setMessage(if(enabled)"Stoppt weitere automatische Zeitkorrekturen. Die aktuelle Uhrzeit bleibt erhalten."
-                    else "Prüft regelmäßig NTP und zwei HTTPS-Zeitquellen. Bei Übereinstimmung darf die Systemzeit korrigiert werden (auch rückwärts). Backups, OTA und Schutzpausen haben Vorrang. ZTE-Zeitdienste bleiben unverändert.")
+                    else "Prüft regelmäßig NTP und unabhängige HTTPS-Zeitquellen. Bei Übereinstimmung darf die Systemzeit korrigiert werden (auch rückwärts). Backups, OTA und Schutzpausen haben Vorrang. ZTE-Zeitdienste bleiben unverändert.")
                 .setNegativeButton("Abbrechen",null).setPositiveButton(if(enabled)"Ausschalten" else "Einschalten"){_,_->
                     task("Speichere Zeitregel …"){
                         client.request(target,if(enabled)"clock-disable" else "clock-enable")
@@ -267,7 +267,7 @@ class OpsActivity:Activity(){
             isChecked=p.getBoolean("Enabled")
         }
         ui.add(policy,enabled)
-        ui.add(policy,ui.label("Die bestehende Router-Rotation läuft weiter. Bei aktivierter Zusatzregel werden ältere Tages- und Wochenkopien automatisch entfernt. Baseline und Kopplung bleiben erhalten.",13f,ui.muted))
+        ui.add(policy,ui.label("Die gewählten Obergrenzen gelten auch bei ausreichend Speicher. Die Platzregel darf bei Bedarf weitere ältere Kopien entfernen. Baseline und Kopplung bleiben erhalten. Die Router-Rotation läuft weiter.",13f,ui.muted))
         val flexible=CheckBox(this).apply{
             text="Bei Platzmangel bis auf 3 Tages- und 1 Wochenkopie reduzieren"
             setTextColor(ui.ink)

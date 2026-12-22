@@ -38,10 +38,10 @@ func readEvents()[]autoEvent{
  if json.Unmarshal(b,&rows)!=nil{return nil}
  return rows
 }
-func storeEvents(rows []autoEvent){
+func storeEvents(rows []autoEvent)error{
  if len(rows)>48{rows=rows[len(rows)-48:]}
  data,_:=json.Marshal(rows)
- _=atomic(eventsFile,data)
+ return atomic(eventsFile,data)
 }
 func newEvent(s string)autoEvent{
  return autoEvent{At:time.Now().Unix(),Message:s,Boot:bootID,UpMs:uptimeMs()}
