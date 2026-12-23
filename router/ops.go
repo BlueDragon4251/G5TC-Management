@@ -19,6 +19,7 @@ type opsResult struct {
  Update updateState
  Rules autoRules
  Info *maintenance `json:",omitempty"`
+ Reports []backupReport `json:",omitempty"`
  Events []autoEvent
 }
 
@@ -41,6 +42,10 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  v:=&opsResult{House:q.House,Version:version}
  switch q.Action{
  case "status","inspect","clock-inspect":
+ case "backup-history":
+  history,e:=loadHistory(backupJournal)
+  if e!=nil{return nil,errors.New("Backup-Verlauf nicht lesbar")}
+  v.Reports=history.Reports
  case "clock-enable","clock-disable":
   if e:=m.clockControl(q.Action=="clock-enable");e!=nil{return nil,e}
  case "backup-policy":

@@ -153,12 +153,15 @@ class OpsActivity:Activity(){
             "Devices" to "Neue DHCP-Geräte seit Start melden","CPU" to "Bei Hitze Prozessdaten speichern",
             "Memory" to "Bei knappem oder fallendem RAM Prozessdaten speichern",
             "DNS" to "Drei DNS-Fehler in Folge melden","RestartDNS" to "AdGuard dann neu starten (max. alle 30 Minuten)",
-            "Backup" to "Unvollständiges Backup melden","RetryBackup" to "Backup einmal täglich erneut versuchen")
+            "Backup" to "Unvollständiges Backup melden","RetryBackup" to BackupReports.retryLabel(states[house]?.optString("Version").orEmpty()))
         val boxes=fields.mapValues{(key,title)->
             CheckBox(this).apply{
                 text=title;setTextColor(ui.ink);isChecked=r.optBoolean(key)
                 ui.add(card,this,6)
             }
+        }
+        if(BackupReports.supported(states[house]?.optString("Version").orEmpty())){
+            ui.add(card,ui.label("Bei Änderungen an Quelldateien wartet der Router vor dem nächsten Versuch mindestens 5, dann 15 und dann 30 Minuten. Sperren und Speicherreserve gelten weiter.",13f,ui.muted))
         }
         fun limit(key:String,label:String):EditText{
             ui.add(card,ui.label(label,13f,ui.muted))
@@ -255,6 +258,25 @@ class OpsActivity:Activity(){
                             "Backup angefordert. Nach etwa einer Minute den Status aktualisieren."
                         }
                     }.show()
+            })
+        }
+        if(BackupReports.supported(s.optString("Version"))){
+            val target=house
+            ui.add(card,ui.button("Backup-Protokoll anzeigen"){
+                task("Lade Backup-Protokoll …"){
+                    val reports=client.request(target,"backup-history").optJSONArray("Reports")
+                    val text=if(reports==null||reports.length()==0)"Noch kein Ergebnis gespeichert."
+                    else (reports.length()-1 downTo 0).joinToString("\n\n"){i->
+                        val row=reports.getJSONObject(i)
+                        BackupReports.line(row.optString("At"),row.optString("State"),row.optString("Detail"))
+                    }
+                    runOnUiThread {
+                        if(!isFinishing&&!isDestroyed)AlertDialog.Builder(this)
+                            .setTitle("Haus $target · Backup-Protokoll")
+                            .setMessage(text).setPositiveButton("Schließen",null).show()
+                    }
+                    "Bis zu 16 Ergebnisse aus Haus $target · lokale Anzeige der Routerzeit"
+                }
             })
         }
         val p=b.getJSONObject("Policy")

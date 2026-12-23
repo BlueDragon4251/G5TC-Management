@@ -206,8 +206,8 @@ Bei aktivierter DHCP-Meldung bildet der erste Abruf die Ausgangsliste,
 danach werden neue MACs bis zum Dienstneustart erfasst. Eine neue MAC
 beweist keinen fremden Zugriff. Backup-Prüfung setzt ein vorhandenes
 Cron-Protokoll in /tmp/g5tc-backup-auto.log oder /tmp/g5tc-backup.log voraus.
-Nach fünf Minuten ohne Abschluss und ohne Backup-Sperre kann einmal am Tag
-das installierte backup-auto.sh erneut laufen. AdGuard-Neustart nach drei
+Bei eingeschalteter Wiederholung kann nach einer Wartezeit
+das installierte backup-auto.sh erneut laufen (Details unter 0.8.3). AdGuard-Neustart nach drei
 DNS-Fehlern frühestens eine Minute nach Dienststart und höchstens alle
 30 Minuten. Beide Eingriffe und die DHCP-Meldung sind anfangs ausgeschaltet.
 Handy-Meldungen sind optional. Android fragt etwa alle 15 Minuten oder
@@ -333,3 +333,31 @@ Wochennamen, sofern vorhanden. Diese können dieselben Daten enthalten.
 Die reguläre Rotation und das vorhandene Cron-Skript bleiben eigenständig.
 Bei 7 Tages- und 4 Wochenkopien wird im Rahmen der bisherigen Obergrenzen
 möglichst lange aufbewahrt. Gelöschte Kopien lassen sich nicht zurückholen.
+
+### Home Manager 0.8.3 (Beta) und Master 0.9.2
+
+In Wartung → Regeln je Haus „Unvollständiges Backup melden“ und die
+Wiederholung aktivieren. Vorhandene Schalter bleiben erhalten. Die bisherige
+Regel erlaubt jetzt bis zu drei zusätzliche Skriptstarts pro UTC-Tag bei
+Änderungen an Quelldateien vor oder während der Archivierung. Die Wartezeit
+ab dem letzten Fehler beträgt mindestens 5, dann 15, dann 30 Minuten.
+Bei anderen Fehlern bleibt es bei höchstens einem zusätzlichen Start.
+Ein bereits genutzter Versuch aus 0.8.2 zählt mit. Manuelle Starts und
+interne Versuche des installierten Skripts sind davon unabhängig.
+Keine automatischen Wiederholungen für Fehler von gestern oder wenn ein
+heutiges Tagesarchiv vorliegt. Beim Wechsel des UTC-Tages gilt wieder
+der reguläre Zeitplan. Sperren, Speichergrenzen und die Pause 04:25 bis
+04:40 Uhr Routerzeit gelten weiterhin. Die Minute der nächsten Prüfung
+und laufende Wartung können den Start verschieben.
+
+Wartung → Backups → Backup-Protokoll anzeigen zeigt die letzten 16 erfassten
+Ergebnisse. Die App rechnet die vom Router gemeldeten Zeiten in die lokale
+Zeitzone um. Der Manager speichert nur klassifizierte Ergebnisse mit
+Zeitstempel und den Tageszähler atomar in /data/g5tc-manager/backup-results.log.
+Bekannte UCI-Dateinamen werden angezeigt, andere Pfade und freie Fehlermeldungen
+bleiben lokal in /tmp. Nach einem Neustart ohne temporäres Protokoll wird ein
+gespeicherter Erfolg nur bei passendem Archivdatum und frischem Ergebnis
+angezeigt. Unbeobachtete Cron-Läufe lassen sich nicht rekonstruieren.
+Die Ansicht prüft keine Entschlüsselung. Der Verlauf meldet Start und Ergebnis
+der Wiederholungen. Die bestehende Prüflogik des Archivierungsprogramms,
+Cron, die Aufbewahrung und die ZTE-Konfiguration bleiben unverändert.

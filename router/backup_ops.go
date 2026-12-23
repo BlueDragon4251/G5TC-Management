@@ -184,7 +184,11 @@ func classifyBackup(log string,stamp,now time.Time,inv inventory,busy bool)(stri
  if busy{return "running","Backup läuft"}
  if strings.TrimSpace(log)==""||stamp.IsZero(){return "unknown","Kein Abschlussprotokoll vorhanden"}
  if i:=strings.LastIndex(log,"Backup started:");i>=0{log=log[i:]}
- if strings.Contains(log,"Backup completed:")&&!strings.Contains(log,"ERROR:"){
+ if strings.Contains(log,"G5TC_SCRIPT_FAILED"){
+  if state,detail:=backupFailure(log);state!=""{return state,detail}
+  return "failed","Fehler im Backup-Skript"
+ }
+ if strings.LastIndex(log,"Backup completed:")>strings.LastIndex(log,"Backup error:")&&!strings.Contains(log,"ERROR:"){
   if now.Sub(stamp)>26*time.Hour||stamp.Sub(now)>3*time.Hour{return "unknown","Abschlussprotokoll veraltet oder Uhrzeit prüfen"}
   if len(inv.days)>0{
    last:=inv.days[len(inv.days)-1]
@@ -194,9 +198,7 @@ func classifyBackup(log string,stamp,now time.Time,inv inventory,busy bool)(stri
   }
   return "unknown","Protokoll und Archivdatum abgleichen"
  }
- if strings.Contains(log,"Insufficient free")||strings.Contains(log,"storage reserve")||strings.Contains(log,"Storage reserve"){return "failed","Speicherreserve unterschritten"}
- if strings.Contains(log,"Backup locked"){return "unknown","Sicherung war gesperrt"}
- if strings.Contains(log,"ERROR:"){return "failed","Fehler im Backup-Skript"}
+ if state,detail:=backupFailure(log);state!=""{return state,detail}
  if now.Sub(stamp)<5*time.Minute{return "pending","Abschluss ausstehend"}
  return "failed","Abschlussmeldung fehlt"
 }
@@ -207,8 +209,14 @@ func backupStatus(h string)backupView{
  b.NeededMB=int((inv.needed()+1023)/1024)
  b.Days=len(inv.days);b.Weeks=len(inv.weeks);b.Expired=len(inv.expired(b.Policy))
  if b.Days>0{b.Last=inv.days[b.Days-1].day}
- log,stamp:=readBackupLog()
- b.State,b.Detail=classifyBackup(log,stamp,time.Now(),inv,backupBusy())
+ now:=time.Now()
+ r:=currentReport(inv,now,backupBusy())
+ b.State,b.Detail=r.State,r.Detail
+ if r.State=="failed"{
+  if a:=loadRules();a.Backup&&a.RetryBackup&&b.FreeMB>=b.NeededMB{
+   b.Detail+=retryNote(r,now,b.Last)
+  }
+ }
  if b.Policy.Enabled&&b.Policy.Flexible&&b.State!="running"&&b.FreeMB<b.NeededMB{
   if b.Expired>0{
    b.Detail+=" · Aufbewahrungsregel ausstehend"
@@ -276,40 +284,83 @@ func runBackup(h string,automatic bool)error{
  if site,_:=readTrim(ad+"/site");site!=h{return errors.New("Standort stimmt nicht überein")}
  if _,e=pruneBackups(h);e!=nil{return e}
  inv,e:=inventoryAt(backupDir,h);if e!=nil{return e}
- day:=time.Now().Format("20060102")
- exists:=len(inv.days)>0&&inv.days[len(inv.days)-1].day==day
+ ota,e:=takeUpdateLock();if e!=nil{return errors.New("OTA läuft")}
+ handedOff:=false
+ defer func(){if !handedOff{ota.Close()}}()
+ now:=time.Now()
+ if !maintenanceWindow(now)||backupBusy(){return errors.New("Backup oder Wartung läuft")}
+ day:=now.Format(backupDay)
+ exists:=lastDay(inv)==day
  if !exists&&storageKiB(backupDir)<inv.needed(){return errors.New("Speicherreserve zu niedrig. Ältere Archive auslagern")}
+ previous:=currentReport(inv,now,false)
+ if e=rememberReport(previous);e!=nil{return errors.New("Backup-Verlauf nicht speicherbar")}
+ var j backupHistory
+ var n,limit int
  if automatic{
-  old,_:=readTrim(base+"/backup-retry")
-  if old==day{return nil}
-  if e=atomic(base+"/backup-retry",[]byte(day));e!=nil{return e}
+  rules:=loadRules()
+  if !rules.Backup||!rules.RetryBackup{return nil}
+  var due time.Time
+  j,n,limit,due,e=retryPlan(previous,now,lastDay(inv))
+  if e!=nil{return e}
+  if n==0||now.Before(due){return nil}
  }
  f,e:=os.CreateTemp("/tmp",".g5tc-backup-");if e!=nil{return e}
+ label:="Manuelles Backup"
+ if automatic{
+  // Charge before launch. A killed daemon cannot restart a retry loop.
+  j.Day,j.Attempts,j.Started=day,n,now
+  if e=j.save(backupJournal);e!=nil{f.Close();os.Remove(f.Name());return e}
+  label=fmt.Sprintf("Backup-Wiederholung %d/%d",n,limit)
+  event(label+" gestartet")
+ }
  runningBackup.Store(true)
+ handedOff=true
  go func(){
+  defer ota.Close()
   defer runningBackup.Store(false)
   defer os.Remove(f.Name())
   cmd:=exec.Command(backupScript)
   cmd.Stdout=f;cmd.Stderr=f
   err:=cmd.Run()
+  if err!=nil{fmt.Fprintln(f,"\nG5TC_SCRIPT_FAILED")}
   closeErr:=f.Close()
   if err!=nil{
-   if data,_:=os.ReadFile(f.Name());bytes.Contains(data,[]byte("Backup locked")){return}
+   if data,_:=os.ReadFile(f.Name());bytes.Contains(data,[]byte("Backup locked")){
+    event(label+" ausgesetzt · Sicherung gesperrt");return
+   }
   }
-  if closeErr!=nil||os.Rename(f.Name(),backupLog)!=nil{event("Backup-Protokoll konnte nicht gespeichert werden");return}
-  if err!=nil{recordBackup(backupView{State:"failed",Detail:"Skriptfehler",FreeMB:int(storageKiB(backupDir)/1024)});return}
-  // Only a completed script and matching on-disk archive can resolve an alert.
-  fresh,err:=inventoryAt(backupDir,h)
+  if closeErr!=nil||os.Rename(f.Name(),backupLog)!=nil{event(label+" · Protokoll konnte nicht gespeichert werden");return}
+  fresh,invErr:=inventoryAt(backupDir,h)
   text,stamp:=readBackupLog()
-  result,_:=classifyBackup(text,stamp,time.Now(),fresh,false)
-  if err!=nil||result!="ok"{event("Backup-Ergebnis prüfen · Abschluss oder Archiv fehlt");return}
+  result:=reportFor(text,stamp,time.Now(),fresh,false,backupReport{})
+  if invErr!=nil||result.State!="ok"&&result.State!="failed"{
+   event(label+" · Abschluss oder Archiv prüfen");return
+  }
+  backupMu.Lock()
+  saveErr:=rememberReport(result)
+  backupMu.Unlock()
+  if saveErr!=nil{event("Backup-Verlauf nicht speicherbar")}
+  if err!=nil||result.State!="ok"{
+   event(label+" fehlgeschlagen · "+result.Detail)
+   recordBackup(backupView{State:"failed",Detail:result.Detail,FreeMB:int(storageKiB(backupDir)/1024)})
+   return
+  }
+  if exists{event(label+" · Tagesarchiv bereits vorhanden, keine zweite Kopie erstellt")}else{event(label+" erfolgreich · Tagesarchiv bestätigt")}
   recordBackup(backupView{State:"ok"})
-  if exists{event("Tagesarchiv bereits vorhanden · keine zweite Kopie erstellt")}else{event("Backup-Skript abgeschlossen")}
  }()
  return nil
 }
 func maintainBackups(h string,a autoRules,state edge){
- if backupBusy()||!maintenanceWindow(time.Now()){return}
+ if backupBusy(){return}
+ // Preserve the terminal cron result even within the no-maintenance window.
+ backupMu.Lock()
+ var saveErr error
+ if inv,e:=inventoryAt(backupDir,h);e==nil&&!backupBusy(){
+  saveErr=rememberReport(currentReport(inv,time.Now(),false))
+ }
+ backupMu.Unlock()
+ if state.rising("backup-log",saveErr!=nil){event("Backup-Verlauf nicht speicherbar")}
+ if !maintenanceWindow(time.Now()){return}
  b:=backupStatus(h)
  if b.State=="running"{return}
  if b.Policy.Enabled&&(b.Expired>0||(b.Policy.Flexible&&b.FreeMB<b.NeededMB)){
