@@ -39,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 cp "$1" "$STAGE"
 chmod 700 "$STAGE"
-[ "$("$STAGE" version)" = 0.9.1 ] || { echo "Wrong binary version"; exit 1; }
+[ "$("$STAGE" version)" = 0.9.2 ] || { echo "Wrong binary version"; exit 1; }
 cp -p "$BIN" "$BACKUP/g5tc-home-manager"
 for file in roaming.json roaming-cache.json roaming-v2.json; do
  if [ -f "$BASE/$file" ]; then cp -p "$BASE/$file" "$BACKUP/$file"; fi

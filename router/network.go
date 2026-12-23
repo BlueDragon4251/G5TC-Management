@@ -20,12 +20,14 @@ import (
 const netPrefsFile=base+"/network.json"
 const trendFile=base+"/network-trends.json"
 type netPrefs struct {
+ Game *gameProfile `json:",omitempty"`
  Monitor,Security,AutoBlock,Mirror,Exit bool
  Known map[string]bool
  Laptops map[string]laptopPair `json:",omitempty"`
  PCs map[string]string
 }
 type netCommand struct{
+ Game *gameProfile `json:",omitempty"`
  Confirm,Enable bool
  Laptop string `json:",omitempty"`
  Kind,MAC,IP,Hash string
@@ -48,6 +50,7 @@ type netPeriod struct{
  Ping,Loss,Jitter,Down,Up int64
 }
 type netView struct{
+ Game *gameView `json:",omitempty"`
  Traffic string `json:",omitempty"`
  Monitor,Security,AutoBlock,Mirror,Exit,WG,TC,Accounting,Synced bool
  Laptops []laptopView `json:",omitempty"`
@@ -59,6 +62,8 @@ type netView struct{
  Free int64
 }
 type networkCenter struct {
+ gaming gameControl
+ diagnostic string
  mu,change sync.Mutex
  view netView
  previous map[string]volume
@@ -92,6 +97,8 @@ func (m *manager) netChange(q netCommand)error{
  p,e:=preferences();if e!=nil{return e}
  switch q.Kind{
  case "laptop-pair","laptop-lock","laptop-shutdown","laptop-remove","laptop-cancel":return m.laptopCommand(q,p)
+ case "game-profile","game-start","game-disarm":return m.gamingChange(q,p)
+ case "game-probe":return m.launchProbe()
  case "traffic-trial":return trial.set(q.Enable)
  case "monitor":p.Monitor=q.Enable
  case "security":
@@ -123,7 +130,7 @@ func (m *manager) netChange(q netCommand)error{
   if e!=nil||l.MAC!=q.MAC{return errors.New("DHCP und Nachbartabelle stimmen nicht überein. Neu laden.")}
   switch q.Kind{
   case "trust":
-   if q.Enable{p.Known[q.MAC]=true}else{delete(p.Known,q.MAC)}
+   if q.Enable{p.Known[q.MAC]=true}else{delete(p.Known,q.MAC);if p.Game!=nil&&p.Game.MAC==q.MAC{p.Game.Auto=false;n.gaming.note=""}}
   case "block":return m.block(q.MAC,true)
   case "game","route":return m.beginSession(q)
   case "pc-pair":
@@ -235,7 +242,9 @@ func (m *manager) deviceSample(p netPrefs){
   if lm[mac].IP==ip&&strings.Contains(line,"REACHABLE"){live[mac]=true}
  }
  for mac:=range wifi{if _,ok:=lm[mac];!ok{lm[mac]=lease{MAC:mac}}}
+ flows:=false
  if f,e:=os.Open("/proc/net/nf_conntrack");e==nil{
+  flows=true
   for ip,v:=range flowCounters(f,m.c){counts[ip]=v};f.Close()
  }
  now:=time.Now();secs:=now.Sub(n.measured).Seconds()
@@ -259,6 +268,7 @@ func (m *manager) deviceSample(p netPrefs){
  }
  sort.Slice(rows,func(i,j int)bool{return rows[i].MAC<rows[j].MAC})
  n.mu.Lock()
+ n.diagnostic=gameDiagnostic(wifi,counts,rows,flows)
  n.view.Devices=rows;n.view.Accounting=len(counts)>1
  n.view.Now.WAN=w;n.view.Now.Down=down;n.view.Now.Up=up
  n.mu.Unlock()
@@ -353,10 +363,11 @@ func (m *manager) networkLoop(){
   if p.Mirror&&m.cluster!=nil&&time.Since(copyAt)>time.Hour&&maintenanceWindow(time.Now()){
    copyAt=time.Now();_ = m.startCopy()
   }
+  if p.Game!=nil&&p.Game.Auto{m.gameAuto()}
   if !p.Monitor&&!p.Security&&!recent{
    if n.previous!=nil{
     n.previous=nil;n.security=nil
-    n.mu.Lock();n.view.Devices=nil;n.view.Accounting=false
+    n.mu.Lock();n.view.Devices=nil;n.view.Accounting=false;n.diagnostic=""
     n.view.Now.Down=-1;n.view.Now.Up=-1;n.view.Now.Peer=-1;n.view.Now.Ping=-1;n.view.Now.Jitter=-1;n.view.Now.Loss=-1
     n.mu.Unlock()
    }

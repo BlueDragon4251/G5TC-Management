@@ -43,13 +43,14 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  if q.House!=m.c.House||!validHouse(q.House){return nil,errors.New("Falscher Zielrouter")}
  v:=&opsResult{House:q.House,Version:version}
  switch q.Action{
- case "network","network-roam","network-change":
+ case "network","network-roam","network-game","network-change":
   if q.Action=="network-change"{
    if q.Net==nil||!q.Net.Confirm{return nil,errors.New("Bestätigung fehlt")}
    if e:=m.netChange(*q.Net);e!=nil{return nil,e}
   }
   v.Network=m.networkView()
-  if q.Action=="network-roam"{v.Network.Laptops=m.laptopViews();v.Network.Traffic=trial.status()}
+  if q.Action=="network-game"{v.Network.Game=m.gamingView()}
+  if q.Action=="network-game"||q.Action=="network-roam"{v.Network.Laptops=m.laptopViews();v.Network.Traffic=trial.status()}
   return v,nil
  case "status","inspect","clock-inspect":
  case "backup-history":

@@ -1,1 +1,1 @@
-{"channel":"beta","version":"0.9.1","notes":"Roaming für G5TC Agent und Master 1.1.0. Eine Laptop-ID mit getrennten Schlüsseln je Haus. Tailscale-Zugriff nur nach ausdrücklicher Freigabe. Neue Gerätekarte, alternative WLAN-Messquellen und getrennte Anzeige für Empfang und Datenrate. Alte LAN-Kopplungen bleiben gültig."}
+{"channel":"beta","version":"0.9.2","notes":"Gaming-Profile je Haus, optionaler 5G-Kurztest, adaptive Limits und Latenz unter Last. Autostart für bekannte Geräte nur nach Freigabe. Zusätzliche Diagnose der Gerätewerte in Master 1.2.0."}

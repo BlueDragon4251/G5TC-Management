@@ -31,6 +31,7 @@ func TestNamespacePolicies(t *testing.T){
   if kind!="server"{s.MAC="02:11:22:33:44:55";s.IP="192.168.254.8"}
   steps:=s.plan(p)
   for _,step:=range steps{must(step.add)}
+  if kind=="game"{for _,dev:=range []string{"rmnet_data0","br-lan"}{for _,v:=range []int{15,20}{if e:=m.changeLimit(dev,v);e!=nil{t.Fatal(e)}}}}
   for i:=len(steps)-1;i>=0;i--{if steps[i].undo!=""{must(steps[i].undo)}}
   out,_:=m.run("iptables-save")
   if strings.Contains(out,"g5exit")||strings.Contains(out,"51945")||strings.Contains(out,"CLASSIFY"){t.Fatal("rules leaked")}

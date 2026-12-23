@@ -43,6 +43,8 @@ type exitHandshake struct{Key,ID string;Stop bool}
 type netSession struct{
  Kind,MAC,IP,WAN,ID string
  Down,Up int
+ Minutes int
+ adjust tuner
  End time.Time
  Steps int
 }
@@ -173,6 +175,7 @@ func (m *manager) recoverSession(){
 func (m *manager) sessionLabel()string{
  n:=&m.center;n.sessionMu.Lock();defer n.sessionMu.Unlock()
  if s:=n.session;s!=nil{
+  if s.Kind=="game"&&s.End.IsZero(){return "Gaming · "+s.IP+" · bis zum Stoppen"}
   return fmt.Sprintf("%s · %s · noch %d s",map[string]string{"server":"Ausgang für Partner","route":"IPv4 über Partner","game":"Gaming"}[s.Kind],s.IP,max(0,int(time.Until(s.End).Seconds())))
  }
  if _,e:=os.Lstat(sessionPath);e==nil{return "Rücknahme prüfen"}
@@ -228,6 +231,7 @@ func (m *manager) watchSession(s *netSession){
 func (m *manager) beginSession(q netCommand)error{
  id,e:=randomToken();if e!=nil{return e}
  s:=&netSession{Kind:q.Kind,MAC:q.MAC,IP:q.IP,Up:q.Up,Down:q.Down,ID:id,WAN:wan(m)}
+ if s.Kind=="game"{s.Minutes=15;s.adjust=newTuner(gameProfile{Down:q.Down,Up:q.Up})}
  _,e=m.openSession(s,"")
  return e
 }
@@ -246,7 +250,7 @@ func (m *manager) openSession(s *netSession,peerKey string)(key string,err error
  n:=&m.center
  if !n.sessionMu.TryLock(){return "",errors.New("Sitzung beschäftigt")}
  defer n.sessionMu.Unlock()
- if n.session!=nil||!s.valid(m.c)||!maintenanceWindow(time.Now())||backupBusy(){return "",errors.New("Sitzung belegt, Wartung aktiv oder WAN ungeeignet")}
+ if n.session!=nil||n.gaming.probe.Running||!s.valid(m.c)||!maintenanceWindow(time.Now())||backupBusy(){return "",errors.New("Sitzung belegt, Wartung aktiv oder WAN ungeeignet")}
  if _,e:=os.Lstat(sessionPath);!os.IsNotExist(e){return "",errors.New("Alte Sitzung prüfen")}
  p:=m.peerSettings()
  if s.Kind=="game"{
@@ -288,10 +292,13 @@ func (m *manager) openSession(s *netSession,peerKey string)(key string,err error
   out,e:=m.run("ip","route","get","1.1.1.1","from",s.IP,"iif",iface)
   if e!=nil||!strings.Contains(out,"dev "+exitDev){return "",errors.New("IPv4-Ausleitung nicht bestätigt")}
  }
- s.End=time.Now().Add(15*time.Minute)
+ duration:=15
+ if s.Kind=="game"{duration=s.Minutes}
+ label:="bis zum Stoppen"
+ if duration>0{s.End=time.Now().Add(time.Duration(duration)*time.Minute);label=fmt.Sprint(duration)+" Min."}
  n.session=s
- go m.watchSession(s)
- event("Netzwerksitzung gestartet · "+s.Kind+" · 15 Min.")
+ if s.Kind=="game"{go m.watchGame(s)}else{go m.watchSession(s)}
+ event("Netzwerksitzung gestartet · "+s.Kind+" · "+label)
  return key,nil
 }
 func (m *manager) configureWG(s *netSession,peerKey string,p peerConfig)(string,error){
