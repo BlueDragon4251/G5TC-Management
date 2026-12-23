@@ -1,0 +1,35 @@
+name: Network Center tests
+on:
+  push:
+    paths: ['router/**','windows/**','.github/workflows/network.yml']
+  pull_request:
+    paths: ['router/**','windows/**','.github/workflows/network.yml']
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the pinned LAN transport and test the command allowlist
+        shell: pwsh
+        run: ./windows/G5TC-Agent.ps1 -SelfTest
+  policies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - name: Test temporary policy application and removal in an isolated network namespace
+        working-directory: router
+        run: |
+          set -eu
+          go test -c -o "$RUNNER_TEMP/net.test"
+          sudo unshare --net -- env G5TC_NAMESPACE_TEST=1 "$RUNNER_TEMP/net.test" -test.run '^TestNamespacePolicies$' -test.v
+
