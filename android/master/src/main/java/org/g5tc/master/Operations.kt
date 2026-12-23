@@ -72,7 +72,7 @@ internal class Operations(context:Context){
 
     fun request(house:String,action:String="status",args:JSONObject=JSONObject()):JSONObject{
         val body=args.put("House",house).put("Action",action)
-        val write=action in setOf("install","rules","backup-policy","backup-now","clock-enable","clock-disable")
+        val write=action=="network-change"||action in setOf("install","rules","backup-policy","backup-now","clock-enable","clock-disable")
         val options=if(write)listOf(routes[house]?:error("Haus $house zuerst aktualisieren."))
             else access.routes(null).sortedBy{if(it.site.id==house)0 else 1}
         var failure:Exception?=null

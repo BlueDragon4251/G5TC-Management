@@ -68,7 +68,7 @@ class MasterActivity:Activity(){
         super.onCreate(savedInstanceState)
         vault=Vault(this);ui=BlueUi(this,dark);connector=MasterAccess(this,vault)
         pairingSite=savedInstanceState?.getString("pairingSite")
-        selected=(savedInstanceState?.getInt("page")?:0).coerceIn(0,5)
+        selected=(savedInstanceState?.getInt("page")?:if(intent.getBooleanExtra("showWol",false))5 else 0).coerceIn(0,5)
         val root=ui.root()
         scroll=root.parent as? ScrollView
         val header=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
@@ -444,6 +444,7 @@ class MasterActivity:Activity(){
         ui.add(card,ui.label(fleet.values.count{it.optBoolean("Online")}.toString()+" / 2 Router erreichbar",24f,ui.accent,true),0)
         ui.add(card,ui.label("Verifizierte Management-Verbindungen. Ein pausierter Site-to-Site-Tunnel ist separat davon.",13f,ui.muted),6)
         addButton(card,"Status aktualisieren",true){load()}
+        addButton(card,"Netzwerkzentrale",true){startActivity(Intent(this,NetworkActivity::class.java))}
         addButton(card,"Updates und Automatisierungen"){startActivity(Intent(this,OpsActivity::class.java))}
         ui.add(body,card)
         Sites.all.forEach{s->
