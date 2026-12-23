@@ -48,6 +48,7 @@ type netPeriod struct{
  Ping,Loss,Jitter,Down,Up int64
 }
 type netView struct{
+ Traffic string `json:",omitempty"`
  Monitor,Security,AutoBlock,Mirror,Exit,WG,TC,Accounting,Synced bool
  Laptops []laptopView `json:",omitempty"`
  Devices []netDevice
@@ -91,6 +92,7 @@ func (m *manager) netChange(q netCommand)error{
  p,e:=preferences();if e!=nil{return e}
  switch q.Kind{
  case "laptop-pair","laptop-lock","laptop-shutdown","laptop-remove","laptop-cancel":return m.laptopCommand(q,p)
+ case "traffic-trial":return trial.set(q.Enable)
  case "monitor":p.Monitor=q.Enable
  case "security":
   p.Security=q.Enable
@@ -248,7 +250,7 @@ func (m *manager) deviceSample(p netPrefs){
   if l.IP.IsValid(){d.IP=l.IP.String()}
   if s,ok:=wifi[mac];ok{d.Link=s[0];d.Signal=s[1];d.Active=true}
   key:=d.IP
-  if _,ok:=counts[mac];ok{key=mac;if counts[mac]==(volume{})&&counts[d.IP]!=(volume{}){key=d.IP}}
+  if _,ok:=counts[mac];ok{key=mac;if counts[mac]==n.previous[mac]&&counts[d.IP]!=n.previous[d.IP]&&counts[d.IP]!=(volume{}){key=d.IP}}
   if old,ok:=n.previous[key];ok{
    if cur,ok:=counts[key];ok{d.Down=rate(old.rx,cur.rx,secs);d.Up=rate(old.tx,cur.tx,secs)}
   }
@@ -335,6 +337,7 @@ func congestion(points []netPoint,p netPoint)string{
  return "Latenz oder Verlust auffällig. Funkqualität, Zelllast und Gegenstelle prüfen."
 }
 func (m *manager) networkLoop(){
+ _ = trial.set(false)
  n:=&m.center
  m.recoverSession()
  var history []netPoint

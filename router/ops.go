@@ -49,7 +49,7 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
    if e:=m.netChange(*q.Net);e!=nil{return nil,e}
   }
   v.Network=m.networkView()
-  if q.Action=="network-roam"{v.Network.Laptops=m.laptopViews()}
+  if q.Action=="network-roam"{v.Network.Laptops=m.laptopViews();v.Network.Traffic=trial.status()}
   return v,nil
  case "status","inspect","clock-inspect":
  case "backup-history":

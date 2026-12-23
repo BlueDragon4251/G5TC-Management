@@ -168,21 +168,21 @@ class NetworkActivity:Activity(){
             override fun onDraw(canvas:Canvas){
                 val p=Paint(Paint.ANTI_ALIAS_FLAG)
                 val w=width.toFloat()
-                val y=height*.45f
+                val y=height*.43f
                 p.strokeWidth=ui.dp(2).toFloat();p.color=link
                 canvas.drawLine(w*.17f,y,w*.83f,y,p)
                 for(i in 0..1){
                     val x=w*(if(i==0).17f else .83f)
                     p.color=if(data[houses[i]]!=null)ui.accent else ui.muted
                     p.style=Paint.Style.FILL
-                    canvas.drawRoundRect(x-23.dp,y-12.dp,x+23.dp,y+12.dp,5.dp,5.dp,p)
+                    canvas.drawRoundRect(x-ui.dp(23),y-ui.dp(12),x+ui.dp(23),y+ui.dp(12),5.dp,5.dp,p)
                     for(side in listOf(-1,1))canvas.drawLine(x+side*16.dp,y-9.dp,x+side*19.dp,y-23.dp,p)
                     p.color=ui.bg
                     for(j in -1..1)canvas.drawCircle(x+9.dp*j,y,2.dp,p)
-                    p.color=ui.ink;p.textSize=13.dp;p.textAlign=Paint.Align.CENTER
+                    p.color=ui.ink;p.textSize=ui.dp(13).toFloat();p.textAlign=Paint.Align.CENTER
                     canvas.drawText("Haus ${i+1}",x,y+34.dp,p)
                     val num=data[houses[i]]?.rows("Devices")?.size
-                    p.color=ui.muted;p.textSize=11.dp
+                    p.color=ui.muted;p.textSize=ui.dp(11).toFloat()
                     canvas.drawText(if(num==null)"Offline" else "$num Geräte",x,y+51.dp,p)
                 }
                 p.color=link;p.textSize=12.dp
@@ -191,7 +191,7 @@ class NetworkActivity:Activity(){
             }
         }
         chart.contentDescription="Verbindung der beiden Häuser über Tailscale"
-        c.addView(chart,LinearLayout.LayoutParams(-1,ui.dp(113)))
+        c.addView(chart,LinearLayout.LayoutParams(-1,ui.dp(123)))
         text(c,if(sync)"Geräteabgleich bestätigt" else "Abgleich nicht beidseitig bestätigt",link)
     }
     private val Int.dp:Float get()=ui.dp(this).toFloat()
@@ -205,9 +205,24 @@ class NetworkActivity:Activity(){
         val rows=v.rows("Devices")
         val c=card("G5TC · Haus $selected",true)
         val active=rows.count{it.optBoolean("Active")}
-        text(c,"$active aktuell erkannt · "+rows.size+" Geräte gespeichert")
+        text(c,"$active aktuell erkannt · "+rows.size+" Geräte sichtbar")
         text(c,"Gerät antippen, um es zu verwalten. Empfang kommt vom WLAN-Zugangspunkt. Datenraten stehen unter ↓ und ↑.")
-        if(!v.optBoolean("Accounting"))text(c,"Warte auf WLAN- oder IPv4-Zähler. Ohne auslesbare Zähler bleibt die Datenrate unbekannt.")
+        val wifi=rows.count{it.optString("Link").isNotBlank()}
+        val measured=rows.count{NetworkFormat.signal(it.optString("Signal"))!=null}
+        val rates=rows.count{it.optLong("Up",-1)>=0||it.optLong("Down",-1)>=0}
+        text(c,"WLAN direkt erkannt  $wifi   ·   mit dBm  $measured\nDatenrate messbar bei $rates von "+rows.size+" Geräten",ui.accent)
+        when(v.optString("Traffic")){
+            "off"->{
+                text(c,"IPv4-Zähler aus. Für Geräte ohne WLAN-Zähler kannst du eine Messung starten und dann am Gerät einen neuen Download öffnen.")
+                button(c,"IPv4-Datenrate 15 Min. messen","traffic-trial","Aktiviert für neue Verbindungen im ganzen Haus vorübergehend Byte- und Paketzähler. Benötigt zusätzlichen Arbeitsspeicher. Die WLAN-Signalstärke bleibt davon unabhängig.")
+            }
+            "trial"->{
+                text(c,"IPv4-Messung aktiv. Neue Übertragung starten und zwei Aktualisierungen abwarten. Die Messung endet nach 15 Minuten.",ui.success)
+                button(c,"Messung beenden","traffic-trial","Die vom Home Manager aktivierten Zähler wieder ausschalten.",false)
+            }
+            "missing"->text(c,"Keine nutzbare IPv4-Zählerschnittstelle. WLAN-Werte hängen vom Zugangspunkt ab.")
+            "present"->text(c,"IPv4-Zähler aktiv. Der Router erfasst eventuell nur einen Teil des Datenverkehrs.")
+        }
         val groups=rows.groupBy{d->when{
             d.optBoolean("Blocked")->"Gesperrt"
             !d.optBoolean("Active")->"Zuletzt gesehen"
@@ -265,10 +280,10 @@ class NetworkActivity:Activity(){
                     meter.addView(ui.label("$signal dBm · $label",13f,ui.ink))
                     ui.add(row,meter,6)
                 }else if(d.optString("Link").isNotBlank())text(row,"WLAN · kein Empfangswert vom Router")
-                val rates=listOf("↓" to "Down","↑" to "Up").mapNotNull{(arrow,key)->
+                val speeds=listOf("↓" to "Down","↑" to "Up").mapNotNull{(arrow,key)->
                     d.optLong(key,-1).takeIf{it>=0}?.let{arrow+" "+NetworkFormat.rate(it)}
                 }
-                if(rates.isNotEmpty())text(row,rates.joinToString("   "),ui.accent)
+                if(speeds.isNotEmpty())text(row,speeds.joinToString("   "),ui.accent)
                 else if(d.optBoolean("Active"))text(row,"Keine Datenrate gemessen")
                 d.optJSONObject("Computer")?.let{pc->
                     text(row,pc.optString("Name")+" · "+pc.optString("OS")+if(pc.optBoolean("Online"))" · online" else " · offline")
