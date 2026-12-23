@@ -41,7 +41,7 @@ const (
  ttl = "30"
  iface = "br-lan"
  port = "9443"
- version = "0.8.3"
+ version = "0.9.0"
 )
 type device struct { TokenHash string }
 type config struct { House string; Gateway netip.Addr; LAN netip.Prefix; V6 netip.Addr; LeaseFormat string }
@@ -52,6 +52,7 @@ type request struct { Seconds int; MAC string; Action string }
 type lease struct { MAC string; IP netip.Addr; Hostname string }
 type runner func(string,...string)(string,error)
 type manager struct {
+ center networkCenter
  mu sync.Mutex
  c config
  devices map[string]device
@@ -330,6 +331,7 @@ func (m *manager) handler(w http.ResponseWriter,r *http.Request){
  if r.Method!="GET"&&r.Method!="POST"{problem(w,405,"method");return}
  l,e:=m.peer(r);if e!=nil{problem(w,403,"local Wi-Fi and a matching DHCP lease required");return}
  token:=bearer(r)
+ if r.URL.Path=="/v1/pc"&&r.Method=="POST"{m.pollComputer(w,r,l,token);return}
  if strings.HasPrefix(r.URL.Path,"/v1/admin"){m.adminHandler(w,r,token);return}
  if m.cluster!=nil{m.roamingSelf(w,r,l,token);return}
  m.mu.Lock();defer m.mu.Unlock()
@@ -434,6 +436,7 @@ func serve(c config)error{
  go webACMELoop()
  go m.tailDNSLoop()
  go m.confirmUpdate()
+ go m.networkLoop()
  go m.automationLoop()
  go m.clockLoop()
  go m.bootDiagnostics()

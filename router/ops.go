@@ -8,11 +8,13 @@ import (
 )
 
 type opsRequest struct {
+ Net *netCommand `json:",omitempty"`
  House,Action,Channel,Version,SHA256 string
  Policy *backupPolicy `json:",omitempty"`
  Rules *autoRules
 }
 type opsResult struct {
+ Network *netView `json:",omitempty"`
  House,Version,Registry string
  Healthy,Synced,Available bool
  Offer *offer
@@ -41,6 +43,13 @@ func (m *manager) localOps(q opsRequest)(*opsResult,error){
  if q.House!=m.c.House||!validHouse(q.House){return nil,errors.New("Falscher Zielrouter")}
  v:=&opsResult{House:q.House,Version:version}
  switch q.Action{
+ case "network","network-change":
+  if q.Action=="network-change"{
+   if q.Net==nil||!q.Net.Confirm{return nil,errors.New("Bestätigung fehlt")}
+   if e:=m.netChange(*q.Net);e!=nil{return nil,e}
+  }
+  v.Network=m.networkView()
+  return v,nil
  case "status","inspect","clock-inspect":
  case "backup-history":
   history,e:=loadHistory(backupJournal)

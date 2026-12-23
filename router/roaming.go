@@ -30,7 +30,7 @@ type peerConfig struct { LocalIP string; PeerIP string; PeerPin string; SharedKe
 type roamRecord struct { Bindings map[string]string; PauseUntil int64 }
 type registry map[string]roamRecord
 type roamRequest struct { House string; MAC string; Hash string; Action string; Seconds int; ID string }
-type peerRequest struct { Ops *opsRequest `json:",omitempty"`; Sync *replicaRequest `json:",omitempty"`; Diag []string `json:",omitempty"`; Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
+type peerRequest struct { Exit *exitHandshake `json:",omitempty"`; Ops *opsRequest `json:",omitempty"`; Sync *replicaRequest `json:",omitempty"`; Diag []string `json:",omitempty"`; Op string; Change roamRequest; Manage manageRequest; DNS *dnsRequest `json:",omitempty"` }
 type peerReply struct { Ops *opsResult `json:",omitempty"`; Sync *replicaReply `json:",omitempty"`; Ack string `json:",omitempty"`; Registry registry; Router *routerView; Error string; DNS *dnsResult `json:",omitempty"` }
 type cluster struct {
  mu sync.Mutex
@@ -228,6 +228,17 @@ func (c *cluster) markPeer(){c.mu.Lock();c.lastPeer=time.Now();c.mu.Unlock()}
 func (c *cluster) call(q peerRequest,timeout time.Duration)(peerReply,error){
  var result peerReply
  payload,e:=json.Marshal(q);if e!=nil{return result,e}
+ client:=c.peerClient(timeout)
+ defer client.CloseIdleConnections()
+ req,e:=http.NewRequest(http.MethodPost,"https://"+net.JoinHostPort(c.cfg.PeerIP,peerPort)+peerPath,bytes.NewReader(payload));if e!=nil{return result,e}
+ req.Header.Set("Authorization","Bearer "+c.cfg.SharedKey);req.Header.Set("Content-Type","application/json")
+ resp,e:=client.Do(req);if e!=nil{return result,errors.New("partner router unavailable or TLS verification failed")}
+ defer resp.Body.Close()
+ if e=strictReader(io.LimitReader(resp.Body,1024*1024),&result);e!=nil{return result,errors.New("invalid peer response")}
+ if resp.StatusCode!=200||result.Error!=""{if result.Error!=""{return result,errors.New(result.Error)};return result,errors.New("peer request failed")}
+ return result,nil
+}
+func(c *cluster)peerClient(timeout time.Duration)*http.Client{
  // An IP SAN for the remote LAN identity is deliberately checked even though
  // the TCP connection goes to its Tailscale IP. The exact leaf pin is mandatory.
  cfg:=&tls.Config{MinVersion:tls.VersionTLS12,InsecureSkipVerify:true,VerifyConnection:func(cs tls.ConnectionState)error{
@@ -239,15 +250,7 @@ func (c *cluster) call(q peerRequest,timeout time.Duration)(peerReply,error){
  }}
  dialer:=&net.Dialer{Timeout:4*time.Second,LocalAddr:&net.TCPAddr{IP:net.ParseIP(c.cfg.LocalIP)}}
  transport:=&http.Transport{TLSClientConfig:cfg,DialContext:dialer.DialContext,TLSHandshakeTimeout:4*time.Second,DisableKeepAlives:true}
- defer transport.CloseIdleConnections()
- client:=&http.Client{Transport:transport,Timeout:timeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("peer redirects forbidden")}}
- req,e:=http.NewRequest(http.MethodPost,"https://"+net.JoinHostPort(c.cfg.PeerIP,peerPort)+peerPath,bytes.NewReader(payload));if e!=nil{return result,e}
- req.Header.Set("Authorization","Bearer "+c.cfg.SharedKey);req.Header.Set("Content-Type","application/json")
- resp,e:=client.Do(req);if e!=nil{return result,errors.New("partner router unavailable or TLS verification failed")}
- defer resp.Body.Close()
- if e=strictReader(io.LimitReader(resp.Body,1024*1024),&result);e!=nil{return result,errors.New("invalid peer response")}
- if resp.StatusCode!=200||result.Error!=""{if result.Error!=""{return result,errors.New(result.Error)};return result,errors.New("peer request failed")}
- return result,nil
+ return &http.Client{Transport:transport,Timeout:timeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return errors.New("peer redirects forbidden")}}
 }
 func (m *manager) peerFirewall()error{
  if m.cluster==nil{return nil}
@@ -291,6 +294,12 @@ func (m *manager) peerHandler(w http.ResponseWriter,r *http.Request){
  }
  var q peerRequest
  if e=readJSON(w,r,&q,dnsRequestLimit);e!=nil{jsonOut(w,400,peerReply{Error:"invalid peer request"});return}
+ if q.Op=="net-copy"{m.sendCopy(w);return}
+ if q.Op=="net-exit"{
+  ack,err:=m.exitPeer(q.Exit)
+  if err!=nil{jsonOut(w,409,peerReply{Error:err.Error()});return}
+  jsonOut(w,200,peerReply{Ack:ack});return
+ }
  if q.Op=="diag-v2"{m.receiveOrdered(w,q.Diag);return}
  if q.Op=="diag-v1"{m.receiveDiagnostics(w,q.Diag);return}
  if q.Op=="sync-v2"{

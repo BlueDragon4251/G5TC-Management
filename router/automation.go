@@ -92,10 +92,11 @@ func (m *manager) automationLoop(){
    if m.cmd(ad+"/dnsprobe",m.c.Gateway.String()+":5354")!=nil{failures++}else{
     if failures>=3{event("DNS wieder erreichbar")};failures=0
    }
-   if failures==3{event("Lokaler DNS-Test dreimal fehlgeschlagen")}
-   if failures>=3&&a.RestartDNS&&time.Since(restarted)>30*time.Minute&&time.Since(since)>time.Minute{
+   if failures==3{m.faultSnapshot("DNS dreimal fehlgeschlagen")}
+   if failures>=3&&a.RestartDNS&&!backupBusy()&&time.Since(restarted)>30*time.Minute&&time.Since(since)>time.Minute{
     stamp,_:=readTrim(base+"/dns-restart");at,_:=strconv.ParseInt(stamp,10,64)
     if time.Now().Unix()-at>=1800&&atomic(base+"/dns-restart",[]byte(strconv.FormatInt(time.Now().Unix(),10)))==nil{
+     if !m.faultSnapshot("Vor AdGuard-Neustart"){continue}
      restarted=time.Now()
      if m.cmd("/etc/init.d/g5tc-adguard","restart")==nil{event("AdGuard-Neustart angefordert")}else{event("AdGuard-Neustart nicht bestätigt")}
     }
