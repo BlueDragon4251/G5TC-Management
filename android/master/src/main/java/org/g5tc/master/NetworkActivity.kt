@@ -88,7 +88,8 @@ class NetworkActivity:Activity(){
             }.takeIf{it.isNotBlank()}
             for(site in houses.sortedBy{if(it==h)0 else 1}){
                 try{
-                    results[site]=runCatching{client.request(site,"network-roam").getJSONObject("Network").put("SupportsPC",true)}
+                    results[site]=runCatching{client.request(site,"network-game").getJSONObject("Network").put("SupportsPC",true)}
+                        .recoverCatching{client.request(site,"network-roam").getJSONObject("Network").put("SupportsPC",true)}
                         .getOrElse{client.request(site,"network").getJSONObject("Network")}
                 }
                 catch(e:Exception){errors[site]=e.message?:"Verbindung prüfen"}
@@ -106,7 +107,8 @@ class NetworkActivity:Activity(){
                     val now=LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
                     status.text=listOf("$now · ${results.size}/2 erreichbar",notice).filter{it.isNotBlank()}.joinToString("\n")
                     draw()
-                    main.postDelayed(timer,if(errors.isEmpty())12000L else 30000L)
+                    val probing=results[selected]?.optJSONObject("Game")?.optJSONObject("Probe")?.optBoolean("Running")==true
+                    main.postDelayed(timer,if(tab==5&&probing)4000L else if(errors.isEmpty())12000L else 30000L)
                 }
             }
         }
@@ -129,7 +131,7 @@ class NetworkActivity:Activity(){
     private fun draw(){
         val y=scroll.scrollY
         body.removeAllViews()
-        tabs(listOf("Karte","Funk","Schutz","Kopien","PCs"),tab){tab=it;scroll.scrollTo(0,0);draw()}
+        tabs(listOf("Karte","Funk","Schutz","Kopien","PCs"),if(tab==5)0 else tab){tab=it;scroll.scrollTo(0,0);draw()}
         if(tab==4){
             laptops()
             ui.add(body,ui.button("Neu laden"){notice="";refresh()})
@@ -154,6 +156,7 @@ class NetworkActivity:Activity(){
                 1->monitor(v)
                 2->security(v)
                 3->copies(v)
+                5->gamePanel(v)
             }
         }
         ui.add(body,ui.button("Neu laden"){notice="";refresh()})
@@ -204,6 +207,8 @@ class NetworkActivity:Activity(){
     private fun devices(v:JSONObject){
         val rows=v.rows("Devices")
         val c=card("G5TC · Haus $selected",true)
+        val game=v.optJSONObject("Game")
+        if(game!=null)ui.add(c,ui.button(if(game.optJSONObject("Active")!=null)"Gaming · Live-Werte" else "Gaming-Modus"){openGaming()})
         val active=rows.count{it.optBoolean("Active")}
         text(c,"$active aktuell erkannt · "+rows.size+" Geräte sichtbar")
         text(c,"Gerät antippen, um es zu verwalten. Empfang kommt vom WLAN-Zugangspunkt. Datenraten stehen unter ↓ und ↑.")
@@ -211,6 +216,12 @@ class NetworkActivity:Activity(){
         val measured=rows.count{NetworkFormat.signal(it.optString("Signal"))!=null}
         val rates=rows.count{it.optLong("Up",-1)>=0||it.optLong("Down",-1)>=0}
         text(c,"WLAN direkt erkannt  $wifi   ·   mit dBm  $measured\nDatenrate messbar bei $rates von "+rows.size+" Geräten",ui.accent)
+        if(game!=null)ui.add(c,ui.button("Messwerte prüfen"){
+            val details=game.optString("Diagnostic").ifBlank{"Erste Messung läuft. Bitte nach zwei Aktualisierungen erneut öffnen."}
+            AlertDialog.Builder(this).setTitle("Messquellen · Haus $selected")
+                .setMessage(details+"\n\n0 kbit/s bedeutet weniger als 1 kbit/s im abgelesenen Zähler. Fehlende Werte können durch Mesh, ausgelagerte Datenströme oder fehlende Zähler entstehen. Für einen Vergleich einen neuen Download am Gerät starten und zwei Aktualisierungen abwarten.")
+                .setPositiveButton("Schließen",null).show()
+        })
         when(v.optString("Traffic")){
             "off"->{
                 text(c,"IPv4-Zähler aus. Für Geräte ohne WLAN-Zähler kannst du eine Messung starten und dann am Gerät einen neuen Download öffnen.")
@@ -408,7 +419,8 @@ class NetworkActivity:Activity(){
         if(d.optBoolean("Blocked"))action("Freigeben","unblock","Temporäre Sperre beenden.")
         else action("Weiterleitung 15 Min. sperren","block","Unterbricht gerouteten IPv4- und IPv6-Verkehr. Geräte im gleichen LAN können weiterhin erreichbar sein.")
         if(v.optString("Mode").isEmpty()){
-            choices.add("Gaming · 15 Min." to {gaming(d)})
+            if(v.optJSONObject("Game")!=null)choices.add("Gaming-Modus" to {openGaming(d.optString("MAC"))})
+            else choices.add("Gaming · 15 Min." to {legacyGaming(d)})
             val other=if(selected=="1")"2" else "1"
             action("Internet über Haus $other","route","Experiment für 15 Min. Nur öffentliche IPv4-Ziele. IPv6 und lokales DNS bleiben hier. Bei Abbruch gilt wieder der normale Anschluss. Bestehende Verbindungen können abbrechen.")
         }
@@ -431,7 +443,134 @@ class NetworkActivity:Activity(){
                 else Toast.makeText(this,"Ungültiger Code",Toast.LENGTH_LONG).show()
             }.setNegativeButton("Abbrechen",null).show()
     }
-    private fun gaming(d:JSONObject){
+    private val targets=mutableMapOf<String,String>()
+    private fun openGaming(mac:String?=null){
+        if(mac!=null)targets[selected]=mac
+        tab=5
+        scroll.scrollTo(0,0)
+        draw()
+    }
+    private fun gamePanel(v:JSONObject){
+        ui.add(body,ui.button("Zurück zur Gerätekarte"){tab=0;scroll.scrollTo(0,0);draw()})
+        val info=v.optJSONObject("Game")
+        if(info==null){
+            text(body,"Für die erweiterten Gaming-Funktionen Home Manager 0.9.2 auf beiden Routern installieren.",ui.warning)
+            return
+        }
+        val active=info.optJSONObject("Active")
+        if(active!=null){
+            val live=card("Gaming · live",true)
+            fun ms(key:String)=NetworkFormat.unit(active.optInt(key,-1),"ms")
+            text(live,"Limit   ↓ "+active.optInt("Down")+"   ↑ "+active.optInt("Up")+" Mbit/s",ui.ink)
+            text(live,"Aktuell   ↓ "+NetworkFormat.rate(active.optLong("LoadDown",-1))+"   ↑ "+NetworkFormat.rate(active.optLong("LoadUp",-1)))
+            text(live,"Ping "+ms("Ping")+" · Ruhe "+ms("Idle")+" · Verlust "+NetworkFormat.unit(active.optInt("Loss",-1),"%"))
+            val extra=active.optInt("Extra",-1)
+            if(extra>=0)text(live,"Unter Last +$extra ms",if(extra>=30)ui.warning else ui.success)
+            text(live,active.optString("State"),ui.ink)
+            text(live,if(active.optBoolean("Adaptive"))"Dynamisch · passt sich je Richtung an" else "Feste Limits · nur Überwachung")
+        }
+        val profile=info.optJSONObject("Profile")
+        val rows=v.rows("Devices")
+        val saved=profile?.optString("MAC").orEmpty()
+        if(profile!=null){
+            val box=card("Gespeichertes Profil · Haus $selected")
+            text(box,rows.firstOrNull{it.optString("MAC")==saved}?.let{labelFor(it)}?:saved,ui.ink)
+            text(box,"↓ "+profile.optInt("Down")+"   ↑ "+profile.optInt("Up")+" Mbit/s · "+GameOptions.duration(profile.optInt("Minutes")))
+            text(box,(if(profile.optBoolean("Adaptive"))"Dynamisch" else "Feste Limits")+" · Autostart "+(if(profile.optBoolean("Auto"))"an" else "aus"))
+            if(info.optString("Status").isNotBlank())text(box,info.optString("Status"),ui.accent)
+            if(profile.optBoolean("Auto"))button(box,"Autostart ausschalten","game-disarm","Das gespeicherte Profil bleibt erhalten. Eine laufende Sitzung kannst du separat beenden.")
+        }
+        if(v.optString("Mode").isNotEmpty())return
+        val probe=info.optJSONObject("Probe")?:JSONObject()
+        val running=probe.optBoolean("Running")
+        val measured=GameOptions.fresh(probe.optLong("At"),System.currentTimeMillis()/1000)&&
+            probe.optInt("LimitDown") in 2..2000&&probe.optInt("LimitUp") in 2..2000
+        val test=card("Bandbreite · Haus $selected",true)
+        when{
+            running->text(test,"Kurztest läuft … Die Messung kann bis zu 45 Sekunden dauern.",ui.accent)
+            probe.optString("Error").isNotBlank()->text(test,probe.optString("Error"),ui.warning)
+            measured->{
+                text(test,"Gemessen   ↓ "+probe.optInt("Down")+"   ↑ "+probe.optInt("Up")+" Mbit/s")
+                text(test,"Vorschlag   ↓ "+probe.optInt("LimitDown")+"   ↑ "+probe.optInt("LimitUp")+" Mbit/s",ui.success)
+                text(test,"85 % des niedrigeren Werts je Richtung. Der Vorschlag gilt 15 Minuten.")
+            }
+            else->text(test,"Kurztest starten oder deine stabilen Werte manuell eintragen. Das Ergebnis ist eine Schätzung.")
+        }
+        if(!running)button(test,if(measured)"Erneut messen" else "Bandbreite messen","game-probe","Der Router lädt 16 MiB von Cloudflare und sendet 4 MiB leere Testdaten. Das kann den Anschluss kurz auslasten. Es werden keine Limits gesetzt.")
+        val c=card("Gerät priorisieren")
+        val eligible=rows.filter{it.optString("IP").isNotBlank()&&!it.optBoolean("Blocked")&&!it.optString("IP").endsWith(".254")}
+            .sortedByDescending{it.optBoolean("Active")}
+        val target=targets[selected]?:saved
+        val d=eligible.firstOrNull{it.optString("MAC")==target}
+        if(d!=null)text(c,labelFor(d)+"\n"+d.optString("IP")+" · "+d.optString("MAC"),ui.ink)
+        if(eligible.isEmpty()){text(c,"Kein geeignetes Gerät mit lokaler IP-Adresse.");return}
+        ui.add(c,ui.button(if(d==null)"Gerät auswählen" else "Gerät wechseln"){
+            AlertDialog.Builder(this).setTitle("Gaming-Gerät auswählen")
+                .setItems(eligible.map{labelFor(it)+" · "+it.optString("IP")}.toTypedArray()){_,i->openGaming(eligible[i].optString("MAC"))}
+                .setNegativeButton("Abbrechen",null).show()
+        })
+        if(!v.optBoolean("TC"))text(c,"Das Werkzeug tc wurde auf diesem Router nicht gefunden. Priorisierung ist damit nicht verfügbar.",ui.warning)
+        if(d!=null&&!running){
+            if(measured)ui.add(c,ui.button("Vorschlag übernehmen",true){gameEditor(d,profile,probe)})
+            ui.add(c,ui.button("Limits und Autostart einstellen",!measured){gameEditor(d,profile,null)})
+        }
+        text(c,"Das Limit gilt für das ganze Haus. Nur der gewählte IPv4-Client erhält Vorrang. Pro Haus wird ein Profil gespeichert.")
+    }
+    private fun gameEditor(d:JSONObject,profile:JSONObject?,probe:JSONObject?){
+        val h=selected
+        val mac=d.optString("MAC")
+        val existing=profile?.takeIf{it.optString("MAC")==mac}
+        val panel=ui.column().apply{setPadding(ui.dp(22),ui.dp(8),ui.dp(22),ui.dp(8))}
+        fun field(title:String,key:String)=EditText(this).apply{
+            inputType=InputType.TYPE_CLASS_NUMBER
+            hint=title
+            val n=probe?.optInt("Limit"+key)?:profile?.optInt(key)
+            if(n!=null&&n in 2..2000)setText(n.toString())
+            panel.addView(TextView(this@NetworkActivity).apply{text=title})
+            panel.addView(this)
+        }
+        val down=field("Download Mbit/s","Down")
+        val up=field("Upload Mbit/s","Up")
+        val duration=Spinner(this).apply{
+            adapter=ArrayAdapter(this@NetworkActivity,android.R.layout.simple_spinner_dropdown_item,GameOptions.times.map{GameOptions.duration(it)})
+            setSelection(GameOptions.times.indexOf(existing?.optInt("Minutes")?:15).coerceAtLeast(0))
+            panel.addView(this)
+        }
+        fun flag(title:String,value:Boolean)=CheckBox(this).apply{text=title;isChecked=value;panel.addView(this)}
+        val adaptive=flag("5G-Limits bei erhöhter Latenz anpassen",existing?.optBoolean("Adaptive")==true)
+        val auto=flag("Bei erneuter Verbindung automatisch starten",existing?.optBoolean("Auto")==true&&d.optBoolean("Known"))
+        auto.isEnabled=d.optBoolean("Known")
+        if(!auto.isEnabled)panel.addView(TextView(this).apply{text="Für Autostart zuerst auf der Karte als bekannt markieren."})
+        val dialog=AlertDialog.Builder(this).setTitle("Gaming · Haus $h").setMessage(labelFor(d)+" · Gesamtlimits von 2 bis 2000 Mbit/s")
+            .setView(ScrollView(this).apply{addView(panel)})
+            .setPositiveButton("Starten",null).setNeutralButton("Speichern",null).setNegativeButton("Abbrechen",null).create()
+        dialog.show()
+        fun submit(start:Boolean){
+            val a=NetworkFormat.cap(down.text.toString())
+            val b=NetworkFormat.cap(up.text.toString())
+            if(a==null){down.error="2 bis 2000";return}
+            if(b==null){up.error="2 bis 2000";return}
+            if(h!=selected){dialog.dismiss();return}
+            val minutes=GameOptions.times[duration.selectedItemPosition]
+            val g=JSONObject().put("MAC",mac).put("Down",a).put("Up",b).put("Minutes",minutes)
+                .put("Auto",auto.isChecked).put("Adaptive",adaptive.isChecked)
+            val summary=buildString{
+                append(labelFor(d)+" · "+GameOptions.duration(minutes)+"\n↓ $a   ↑ $b Mbit/s für das ganze Haus. Auch lokaler Verkehr kann betroffen sein.")
+                if(adaptive.isChecked)append("\nDynamisch zwischen 50 und 100 % des Limits, mindestens 2 Mbit/s.")
+                append("\nWährend der Sitzung wird der Ping zu 1.1.1.1 gemessen.")
+                if(auto.isChecked)append("\nAutostart bei erneuter Erkennung dieser Netzwerkkarte. Das Gerät wird regelmäßig auf Erreichbarkeit geprüft.")
+                if(profile!=null&&existing==null)append("\nDas bisherige Profil dieses Hauses wird ersetzt.")
+                if(!start)append("\nDie Sitzung startet jetzt noch nicht.")
+            }
+            dialog.dismiss()
+            confirm(if(start)"Speichern und starten" else "Profil speichern",summary,if(start)"game-start" else "game-profile",d,params=JSONObject().put("Game",g))
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{submit(true)}
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{submit(false)}
+    }
+
+
+    private fun legacyGaming(d:JSONObject){
         val panel=ui.column()
         fun field(title:String)=EditText(this).apply{inputType=InputType.TYPE_CLASS_NUMBER;hint=title;panel.addView(this)}
         val down=field("Download Mbit/s");val up=field("Upload Mbit/s")
