@@ -64,6 +64,8 @@ type netView struct{
 type networkCenter struct {
  gaming gameControl
  diagnostic string
+ rateSources map[string]string
+ owners map[string]string
  mu,change sync.Mutex
  view netView
  previous map[string]volume
@@ -249,6 +251,8 @@ func (m *manager) deviceSample(p netPrefs){
  }
  now:=time.Now();secs:=now.Sub(n.measured).Seconds()
  rows:=[]netDevice{}
+ sources:=map[string]string{}
+ owners:=map[string]string{}
  blocked,_:=m.run("ipset","list","g5net_hold")
  w:=wan(m);tot:=wanBytes(w)
  var last volume;last,ok:=n.previous["@"+w];counts["@"+w]=tot
@@ -258,21 +262,21 @@ func (m *manager) deviceSample(p netPrefs){
   d:=netDevice{MAC:mac,Name:l.Hostname,Active:live[mac],Down:-1,Up:-1,Blocked:strings.Contains(strings.ToLower(blocked),mac)}
   if l.IP.IsValid(){d.IP=l.IP.String()}
   if s,ok:=wifi[mac];ok{d.Link=s[0];d.Signal=s[1];d.Active=true}
-  key:=d.IP
-  if _,ok:=counts[mac];ok{key=mac;if counts[mac]==n.previous[mac]&&counts[d.IP]!=n.previous[d.IP]&&counts[d.IP]!=(volume{}){key=d.IP}}
-  if old,ok:=n.previous[key];ok{
-   if cur,ok:=counts[key];ok{d.Down=rate(old.rx,cur.rx,secs);d.Up=rate(old.tx,cur.tx,secs)}
-  }
+  if d.IP!=""{owners[d.IP]=mac}
+  ipKey:=""
+  if d.IP!=""&&n.owners[d.IP]==mac{ipKey=d.IP}
+  d.Down,d.Up,sources[mac]=deviceRates(n.previous,counts,mac,ipKey,secs)
   if d.Down>0||d.Up>0{d.Active=true}
   rows=append(rows,d)
  }
  sort.Slice(rows,func(i,j int)bool{return rows[i].MAC<rows[j].MAC})
  n.mu.Lock()
+ n.rateSources=sources
  n.diagnostic=gameDiagnostic(wifi,counts,rows,flows)
  n.view.Devices=rows;n.view.Accounting=len(counts)>1
  n.view.Now.WAN=w;n.view.Now.Down=down;n.view.Now.Up=up
  n.mu.Unlock()
- n.previous=counts;n.measured=now
+ n.previous=counts;n.owners=owners;n.measured=now
  if p.Security{m.securityScan(p,rows)}else{n.security=nil}
 }
 
@@ -367,7 +371,7 @@ func (m *manager) networkLoop(){
   if !p.Monitor&&!p.Security&&!recent{
    if n.previous!=nil{
     n.previous=nil;n.security=nil
-    n.mu.Lock();n.view.Devices=nil;n.view.Accounting=false;n.diagnostic=""
+    n.mu.Lock();n.view.Devices=nil;n.view.Accounting=false;n.diagnostic="";n.rateSources=nil
     n.view.Now.Down=-1;n.view.Now.Up=-1;n.view.Now.Peer=-1;n.view.Now.Ping=-1;n.view.Now.Jitter=-1;n.view.Now.Loss=-1
     n.mu.Unlock()
    }

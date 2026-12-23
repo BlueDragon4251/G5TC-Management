@@ -58,3 +58,15 @@ func TestGameClassGuard(t *testing.T){
  if m.changeLimit("rmnet_data0",100)==nil||m.changeLimit("lo",100)==nil{t.Fatal("foreign queue")}
 }
 
+
+func TestPerDirectionCounters(t *testing.T){
+ a:=map[string]volume{"w":{900,300},"ip":{100,100}}
+ b:=map[string]volume{"w":{900,10300},"ip":{5100,10100}}
+ d,u,source:=deviceRates(a,b,"w","ip",1)
+ if d!=40||u!=80||source!="↓ IPv4 · ↑ WLAN"{t.Fatal(d,u,source)}
+ d,u,_=deviceRates(a,b,"w","",1)
+ if d!=0||u!=80{t.Fatal("unconfirmed lease counted")}
+ d,u,_=deviceRates(nil,b,"w","ip",1)
+ if d!=-1||u!=-1{t.Fatal("missing comparison")}
+ if hasReachable("UNREACHABLE")||!hasReachable("dev br-lan REACHABLE\n"){t.Fatal("freshness")}
+}

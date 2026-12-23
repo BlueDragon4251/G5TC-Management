@@ -219,7 +219,7 @@ class NetworkActivity:Activity(){
         if(game!=null)ui.add(c,ui.button("Messwerte prüfen"){
             val details=game.optString("Diagnostic").ifBlank{"Erste Messung läuft. Bitte nach zwei Aktualisierungen erneut öffnen."}
             AlertDialog.Builder(this).setTitle("Messquellen · Haus $selected")
-                .setMessage(details+"\n\n0 kbit/s bedeutet weniger als 1 kbit/s im abgelesenen Zähler. Fehlende Werte können durch Mesh, ausgelagerte Datenströme oder fehlende Zähler entstehen. Für einen Vergleich einen neuen Download am Gerät starten und zwei Aktualisierungen abwarten.")
+                .setMessage(details+"\n\nUnter 1 kbit/s schließt Leerlauf ein. Die Quelle unter der Datenrate gibt an, welcher Zähler verwendet wurde. Fehlende Werte können durch Mesh, ausgelagerte Datenströme oder fehlende Zähler entstehen. Für einen Vergleich einen neuen Download am Gerät starten und zwei Aktualisierungen abwarten.")
                 .setPositiveButton("Schließen",null).show()
         })
         when(v.optString("Traffic")){
@@ -292,10 +292,12 @@ class NetworkActivity:Activity(){
                     ui.add(row,meter,6)
                 }else if(d.optString("Link").isNotBlank())text(row,"WLAN · kein Empfangswert vom Router")
                 val speeds=listOf("↓" to "Down","↑" to "Up").mapNotNull{(arrow,key)->
-                    d.optLong(key,-1).takeIf{it>=0}?.let{arrow+" "+NetworkFormat.rate(it)}
+                    d.optLong(key,-1).takeIf{it>=0}?.let{arrow+" "+(if(it==0L)"<1 kbit/s" else NetworkFormat.rate(it))}
                 }
                 if(speeds.isNotEmpty())text(row,speeds.joinToString("   "),ui.accent)
                 else if(d.optBoolean("Active"))text(row,"Keine Datenrate gemessen")
+                val source=game?.optJSONObject("Sources")?.optString(mac).orEmpty()
+                if(source.isNotEmpty()&&(speeds.isNotEmpty()||d.optBoolean("Active")))ui.add(row,ui.label(source,12f,ui.muted),3)
                 d.optJSONObject("Computer")?.let{pc->
                     text(row,pc.optString("Name")+" · "+pc.optString("OS")+if(pc.optBoolean("Online"))" · online" else " · offline")
                     text(row,"RAM frei "+pc.optLong("RAMMiB")+" MiB · C frei "+pc.optLong("FreeMiB")+" MiB")

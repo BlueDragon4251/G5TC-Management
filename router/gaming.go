@@ -32,6 +32,7 @@ type gameView struct{
  Active *gameMetrics
  Probe probeResult
  Status string
+ Sources map[string]string
  Diagnostic string
 }
 type gameEdge struct{
@@ -62,7 +63,7 @@ func (m *manager) gamingView()*gameView{
  n.change.Lock();defer n.change.Unlock()
  p,_:=preferences()
  v:=&gameView{Profile:p.Game,Status:n.gaming.note}
- n.mu.Lock();v.Diagnostic=n.diagnostic;n.mu.Unlock()
+ n.mu.Lock();v.Diagnostic=n.diagnostic;v.Sources=n.rateSources;n.mu.Unlock()
  n.sessionMu.Lock();defer n.sessionMu.Unlock()
  v.Probe=n.gaming.probe
  if s:=n.session;s!=nil&&s.Kind=="game"{a:=s.adjust.gameMetrics;v.Active=&a}
@@ -83,6 +84,10 @@ func (m *manager) gamingChange(q netCommand,p netPrefs)error{
  if e!=nil||!validIP(m.c,addr)||addr.As4()[3]==254{return errors.New("LAN-Adresse prüfen")}
  l,e:=m.identifyIP(addr)
  if e!=nil||l.MAC!=g.MAC{return errors.New("Gerät über DHCP und Nachbartabelle bestätigen")}
+ if q.Kind=="game-start"{
+  blocked,err:=m.run("ipset","list",holdSet)
+  if err==nil&&strings.Contains(strings.ToLower(blocked),g.MAC){return errors.New("Gerät gesperrt")}
+ }
  if g.Auto&&!p.Known[g.MAC]{return errors.New("Gerät zuerst als bekannt markieren")}
  if q.Kind=="game-start"{
   if e=m.startGame(g,q.IP);e!=nil{return e}
@@ -107,16 +112,21 @@ func (m *manager) startGame(g gameProfile,ip string)error{
  return e
 }
 
+func hasReachable(out string)bool{
+ for _,s:=range strings.Fields(out){if s=="REACHABLE"{return true}}
+ return false
+}
+
 // DHCP alone can outlive a power-off. A fresh neighbour state or a reply
 // plus a matching MAC is required. Never infer presence from a stale lease.
 func (m *manager) gamePresent(ip netip.Addr,mac string)bool{
  if !validIP(m.c,ip)||ip.As4()[3]==254{return false}
  out,e:=m.run("ip","-4","neigh","show","to",ip.String(),"dev",iface)
  if e!=nil{return false}
- if neighborMAC(out,ip)==mac&&strings.Contains(out,"REACHABLE"){return true}
+ if neighborMAC(out,ip)==mac&&hasReachable(out){return true}
  e=m.cmd("ping","-I",iface,"-c","1","-W","1",ip.String())
  after,err:=m.run("ip","-4","neigh","show","to",ip.String(),"dev",iface)
- return err==nil&&neighborMAC(after,ip)==mac&&(e==nil||strings.Contains(after,"REACHABLE"))
+ return err==nil&&neighborMAC(after,ip)==mac&&(e==nil||hasReachable(after))
 }
 func (m *manager) gameAuto(){
  n:=&m.center
@@ -144,7 +154,7 @@ func (m *manager) gameAuto(){
  blocked,err:=m.run("ipset","list",holdSet)
  if err==nil&&strings.Contains(strings.ToLower(blocked),g.MAC){n.gaming.note="Start übersprungen · Gerät gesperrt";return}
  if e=m.startGame(*g,l.IP.String());e!=nil{n.gaming.note="Autostart fehlgeschlagen · "+e.Error();event(n.gaming.note);return}
- n.gaming.note="Automatisch gestartet · erneuter Start nach Trennung"
+ n.gaming.note="Autostart bereit nach erneuter Verbindung"
 }
 
 // Only react to repeated latency increases under measurable load.
@@ -163,10 +173,10 @@ func adaptLimit(cap,ceiling int,kbps int64,extra int,high,good *int)int{
  loaded:=kbps>=int64(cap)*500
  if !loaded||extra<0{*high=0;*good=0;return cap}
  if extra>=30{
-  *good=0;*high++
+  *good=0;(*high)++
   if *high>=2{*high=0;return max(2,(ceiling+1)/2,cap-max(1,cap/10))}
  }else if extra<=10{
-  *high=0;*good++
+  *high=0;(*good)++
   if *good>=3{*good=0;return min(ceiling,cap+max(1,ceiling/20))}
  }else{*high=0;*good=0}
  return cap
@@ -272,4 +282,30 @@ func (m *manager) launchProbe()error{
   n.sessionMu.Lock();n.gaming.probe=v;n.sessionMu.Unlock()
  }()
  return nil
+}
+
+// Prefer station totals. Fall back independently in each direction on
+// counter reset or a stalled WLAN driver. Never sum overlapping sources.
+func deviceRates(prev,cur map[string]volume,mac,ip string,secs float64)(int64,int64,string){
+ read:=func(key string)(int64,int64){
+  a,first:=prev[key];b,second:=cur[key]
+  if key==""||!first||!second{return -1,-1}
+  return rate(a.rx,b.rx,secs),rate(a.tx,b.tx,secs)
+ }
+ wd,wu:=read(mac);fd,fu:=read(ip)
+ pick:=func(w,f int64)(int64,string){
+  if f>=0&&(w<0||w==0&&f>0){return f,"IPv4"}
+  if w>=0{return w,"WLAN"}
+  return -1,""
+ }
+ d,ds:=pick(wd,fd);u,us:=pick(wu,fu)
+ if ds==""&&us==""{
+  if _,ok:=cur[mac];ok{return d,u,"WLAN-Zähler · Vergleich fehlt"}
+  if _,ok:=cur[ip];ok{return d,u,"IPv4-Zähler · Vergleich fehlt"}
+  return d,u,"Kein auslesbarer Zähler"
+ }
+ if ds==us{return d,u,ds+"-Zähler"}
+ if ds==""{return d,u,"↑ "+us+"-Zähler"}
+ if us==""{return d,u,"↓ "+ds+"-Zähler"}
+ return d,u,"↓ "+ds+" · ↑ "+us
 }
