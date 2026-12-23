@@ -85,7 +85,7 @@ func (m *manager) automationLoop(){
    c.mu.Lock();last:=c.lastSync;c.mu.Unlock()
    if last.IsZero(){last=since}
    offline:=time.Since(last)>30*time.Second
-   if state.rising("offline",offline)&&a.Peer{event("Seit über 30 Sekunden kein bestätigter Geräteabgleich mit Haus "+otherHouse(m.c.House))}
+   if state.rising("offline",offline)&&a.Peer{m.faultSnapshot("Seit über 30 Sekunden kein bestätigter Geräteabgleich mit Haus "+otherHouse(m.c.House))}
    if state.rising("online",!offline)&&a.Sync&&time.Since(since)>30*time.Second{event("Verbindung wieder da. Geräteabgleich bestätigt.")}
   }
   if a.DNS{

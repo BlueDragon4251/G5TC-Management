@@ -9,6 +9,7 @@ import (
  "os"
  "os/exec"
  "strings"
+ "syscall"
  "time"
 )
 
@@ -102,6 +103,7 @@ func (s netSession) plan(p peerConfig)[]step{
   rule("filter","FORWARD","2","-i "+exitDev+" -s "+exitLocal+" -o "+s.WAN+" -j ACCEPT")
   for _,cidr:=range nonPublic{rule("filter","FORWARD","2","-i "+exitDev+" -d "+cidr+" -j DROP")}
  }else{
+  add("sysctl -w net.ipv4.conf."+exitDev+".rp_filter=2","")
   rule("nat","POSTROUTING","1","-o "+exitDev+" -s "+s.IP+"/32 -j MASQUERADE")
   rule("filter","FORWARD","2","-i "+exitDev+" -o br-lan -d "+s.IP+" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT")
   rule("filter","FORWARD","2","-i br-lan -s "+s.IP+"/32 -m mac --mac-source "+s.MAC+" -o "+exitDev+" -j ACCEPT")
@@ -125,7 +127,7 @@ func (m *manager) peerSettings()peerConfig{
  return m.cluster.cfg
 }
 func (m *manager) rollback(s *netSession)error{
- if !s.valid(m.c){return errors.New("Sitzungsdaten ungültig")}
+ if !s.valid(m.c)||s.Steps<0{return errors.New("Sitzungsdaten ungültig")}
  steps:=s.plan(m.peerSettings())
  failed:=false
  for i:=min(s.Steps,len(steps))-1;i>=0;i--{
@@ -139,6 +141,7 @@ func (m *manager) rollback(s *netSession)error{
   if m.netExec(cmd)!=nil{
    if strings.HasPrefix(cmd,"iptables ")&&m.netExec(strings.Replace(cmd," -D "," -C ",1))!=nil{continue}
    if strings.HasPrefix(cmd,"ip link del")&&m.cmd("ip","link","show",exitDev)!=nil{continue}
+   if strings.HasPrefix(cmd,"ip route del default")&&m.cmd("ip","link","show",exitDev)!=nil{continue}
    if strings.HasPrefix(cmd,"ip route del"){
     out,e:=m.run("ip","route","show","table","19445");if e==nil&&!strings.Contains(out,strings.Fields(cmd)[4]){continue}
    }
@@ -152,10 +155,17 @@ func (m *manager) rollback(s *netSession)error{
  if e:=os.Remove(sessionPath);e!=nil&&!os.IsNotExist(e){return e}
  return nil
 }
+func loadSessionJournal()([]byte,error){
+ fi,e:=os.Lstat(sessionPath)
+ if e!=nil{return nil,e}
+ st,ok:=fi.Sys().(*syscall.Stat_t)
+ if !ok||st.Uid!=0||!fi.Mode().IsRegular()||fi.Mode().Perm()!=0600||fi.Size()>2048{return nil,errors.New("Ungültiges Sitzungsprotokoll")}
+ return os.ReadFile(sessionPath)
+}
 func (m *manager) recoverSession(){
  n:=&m.center;n.sessionMu.Lock();defer n.sessionMu.Unlock()
  if n.session!=nil{return}
- if b,e:=os.ReadFile(sessionPath);e==nil{
+ if b,e:=loadSessionJournal();e==nil{
   var s netSession
   if json.Unmarshal(b,&s)!=nil||m.rollback(&s)!=nil{event("Netzwerkregel nach Dienststart prüfen")}
  }
@@ -171,6 +181,13 @@ func (m *manager) sessionLabel()string{
 func (m *manager) stopSession(kind string)error{
  n:=&m.center;n.sessionMu.Lock();defer n.sessionMu.Unlock()
  s:=n.session
+ if s==nil&&kind==""{
+  b,e:=loadSessionJournal()
+  if os.IsNotExist(e){return nil}
+  var prior netSession
+  if e!=nil||json.Unmarshal(b,&prior)!=nil{return errors.New("Sitzungsprotokoll prüfen")}
+  return m.rollback(&prior)
+ }
  if s==nil||kind!=""&&kind!=s.Kind{return nil}
  return m.finishSession(s)
 }
@@ -203,7 +220,7 @@ func (m *manager) watchSession(s *netSession){
     ok=ok&&failures<2
    }
   }
-  if !ok{_ = m.finishSession(s)}
+  if !ok{if m.finishSession(s)!=nil{n.sessionMu.Unlock();return}}
   n.sessionMu.Unlock()
   if !ok{return}
  }
@@ -255,6 +272,8 @@ func (m *manager) openSession(s *netSession,peerKey string)(key string,err error
  for i,step:=range steps{
   if i==len(steps)-1&&s.Kind=="route"{
    if m.cmd("ping","-c","1","-W","2",exitRemote)!=nil{return "",errors.New("Tunnelfunktion nicht bestätigt")}
+   lease,e:=m.identifyIP(netip.MustParseAddr(s.IP))
+   if e!=nil||lease.MAC!=s.MAC{return "",errors.New("Gerät hat sich geändert")}
   }
   s.Steps=i+1
   b,_:=json.Marshal(s)
@@ -264,6 +283,10 @@ func (m *manager) openSession(s *netSession,peerKey string)(key string,err error
    key,err=m.configureWG(s,peerKey,p)
    if err!=nil{return "",err}
   }
+ }
+ if s.Kind=="route"{
+  out,e:=m.run("ip","route","get","1.1.1.1","from",s.IP,"iif",iface)
+  if e!=nil||!strings.Contains(out,"dev "+exitDev){return "",errors.New("IPv4-Ausleitung nicht bestätigt")}
  }
  s.End=time.Now().Add(15*time.Minute)
  n.session=s

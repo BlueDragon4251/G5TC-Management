@@ -184,18 +184,72 @@ class NetworkActivity:Activity(){
         text(c,if(sync)"Geräteabgleich bestätigt" else "Abgleich nicht beidseitig bestätigt",link)
     }
     private val Int.dp:Float get()=ui.dp(this).toFloat()
+    private fun labelFor(d:JSONObject):String{
+        val mac=d.optString("MAC")
+        val alias=getSharedPreferences("local_device_aliases",MODE_PRIVATE).getString("mac:$selected:$mac","").orEmpty()
+        return alias.ifBlank{d.optString("Name").ifBlank{mac}}
+    }
+    private fun deviceTree(c:LinearLayout,v:JSONObject,rows:List<JSONObject>){
+        if(rows.isEmpty()){
+            text(c,"Noch keine Geräte gemeldet. Die Ansicht aktualisiert sich automatisch.")
+            return
+        }
+        val strip=LinearLayout(this)
+        val horizontal=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;addView(strip)}
+        val offset=treeOffsets[selected]?:0
+        val h=selected
+        horizontal.setOnScrollChangeListener{_,x,_,_,_->treeOffsets[h]=x}
+        horizontal.post{horizontal.scrollTo(offset,0)}
+        rows.forEachIndexed{i,d->
+            val name=labelFor(d)
+            val color=when{
+                d.optBoolean("Blocked")->ui.danger
+                d.optBoolean("Active")->ui.success
+                else->ui.muted
+            }
+            val cell=ui.column()
+            val icon=object:View(this){
+                override fun onDraw(canvas:Canvas){
+                    val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeWidth=2.dp;style=Paint.Style.STROKE}
+                    val x=width*.5f
+                    p.color=ui.muted
+                    canvas.drawLine(if(i==0)x else 0f,9.dp,if(i==rows.lastIndex)x else width.toFloat(),9.dp,p)
+                    canvas.drawLine(x,9.dp,x,24.dp,p)
+                    p.color=color
+                    if(d.optBoolean("Paired")){
+                        canvas.drawRoundRect(x-16.dp,24.dp,x+16.dp,45.dp,3.dp,3.dp,p)
+                        canvas.drawLine(x,45.dp,x,50.dp,p)
+                        canvas.drawLine(x-8.dp,50.dp,x+8.dp,50.dp,p)
+                    }else{
+                        canvas.drawRoundRect(x-10.dp,24.dp,x+10.dp,51.dp,4.dp,4.dp,p)
+                        canvas.drawLine(x-3.dp,47.dp,x+3.dp,47.dp,p)
+                    }
+                    p.style=Paint.Style.FILL
+                    canvas.drawCircle(x+12.dp,25.dp,4.dp,p)
+                }
+            }
+            cell.addView(icon,LinearLayout.LayoutParams(-1,ui.dp(55)))
+            val title=ui.label(name,12f,color,true).apply{gravity=android.view.Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
+            ui.add(cell,title,0)
+            cell.contentDescription="Gerät $name verwalten"
+            cell.setOnClickListener{deviceDialog(v,d,name)}
+            strip.addView(cell,LinearLayout.LayoutParams(ui.dp(93),-2))
+        }
+        ui.add(c,horizontal)
+    }
+    private val treeOffsets=mutableMapOf<String,Int>()
     private fun devices(v:JSONObject){
         val rows=v.rows("Devices")
         val c=card("Geräte · Haus $selected")
         text(c,"${rows.count{it.optBoolean("Active")}} aktuell erkannt · ${rows.size} sichtbar")
-        text(c,if(v.optBoolean("Accounting"))"Durchsatz aus aktiven IPv4-Verbindungen, geschätzt. – bedeutet keine Messung." else "Keine verwertbaren Verbindungszähler. WLAN-Zuordnung nur bei bestätigter Station.")
+        deviceTree(c,v,rows)
+        text(c,if(v.optBoolean("Accounting"))"Schätzwerte aus WLAN- oder aktiven IPv4-Zählern. – bedeutet keine Messung." else "Keine verwertbaren Verbindungszähler. WLAN-Zuordnung nur bei bestätigter Station.")
         val groups=rows.groupBy{it.optString("Link").ifBlank{"LAN oder Zuordnung offen"}}
         for((group,devices) in groups){
             ui.add(body,ui.brand("G5TC   /   $group"),20)
             for(d in devices.sortedByDescending{it.optBoolean("Active")}){
                 val mac=d.optString("MAC")
-                val alias=getSharedPreferences("local_device_aliases",MODE_PRIVATE).getString("mac:$selected:$mac","").orEmpty()
-                val name=alias.ifBlank{d.optString("Name").ifBlank{mac}}
+                val name=labelFor(d)
                 val row=ui.card()
                 ui.add(body,row,7)
                 val active=d.optBoolean("Active")
@@ -301,6 +355,7 @@ class NetworkActivity:Activity(){
             text(c,name+"   "+p.optString(key).ifBlank{"–"})
         }
         text(c,"Rohwerte der Firmware · Jitter "+NetworkFormat.unit(p.optInt("Jitter",-1),"ms"))
+        if(v.optString("Hint").isNotBlank())text(c,v.optString("Hint"),ui.warning)
         toggle(c,"Langzeitmessung","monitor",v,"Monitor","Jede Minute ICMP an 1.1.1.1 und den Partner. Alle 10 Minuten eine lokale Stichprobe, bis zu 30 Tage.")
         val trend=v.rows("Trend")
         if(trend.size>=2){
@@ -343,7 +398,7 @@ class NetworkActivity:Activity(){
         val f=card("Letzte Fehlerdiagnose")
         text(f,v.optString("Fault").ifBlank{"Noch keine Fehlerdiagnose gespeichert."})
         text(f,"DNS-Prüfung, begrenzter AdGuard-Neustart und Partnerüberwachung unter Wartung → Regeln.")
-        ui.add(f,ui.button("Wartung öffnen"){startActivity(Intent(this,OpsActivity::class.java))})
+        ui.add(f,ui.button("Regeln für Haus $selected"){startActivity(Intent(this,OpsActivity::class.java).putExtra("rules",selected))})
     }
     private fun copies(v:JSONObject){
         val c=card("Verschlüsselte Partnerkopie",true)

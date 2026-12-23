@@ -51,14 +51,14 @@ type netView struct{
  Now netPoint
  Trend []netPoint
  Periods []netPeriod
- Copy,Received,Mode,DNS,Fault string
+ Copy,Received,Mode,DNS,Fault,Hint string
  Free int64
 }
 type networkCenter struct {
  mu,change sync.Mutex
  view netView
  previous map[string]volume
- measured time.Time
+ measured,lastView time.Time
  computers map[string]*pcState
  security edge
  lastDNS time.Time
@@ -100,7 +100,7 @@ func (m *manager) netChange(q netCommand)error{
  case "mirror":p.Mirror=q.Enable
  case "exit":
   p.Exit=q.Enable
-  if !q.Enable{m.stopSession("server")}
+  if !q.Enable{if e=m.stopSession("server");e!=nil{return e}}
  case "copy":
   if !p.Mirror||m.cluster==nil{return errors.New("Kopie auf beiden Routern freigeben")}
   return m.startCopy()
@@ -130,15 +130,24 @@ func (m *manager) netChange(q netCommand)error{
 
 func (m *manager) networkView()*netView{
  n:=&m.center
- n.mu.Lock();v:=n.view;v.Devices=append([]netDevice{},v.Devices...);n.mu.Unlock()
+ n.mu.Lock();n.lastView=time.Now();v:=n.view;v.Devices=append([]netDevice{},v.Devices...);n.mu.Unlock()
  p,_:=preferences()
  v.Monitor,v.Security,v.AutoBlock,v.Mirror,v.Exit=p.Monitor,p.Security,p.AutoBlock,p.Mirror,p.Exit
+ if len(v.Devices)==0{
+  if lm,e:=m.leaseMap();e==nil{
+   for mac,l:=range lm{v.Devices=append(v.Devices,netDevice{MAC:mac,IP:l.IP.String(),Name:l.Hostname,Up:-1,Down:-1})}
+   sort.Slice(v.Devices,func(i,j int)bool{return v.Devices[i].MAC<v.Devices[j].MAC})
+  }
+ }
  v.Free=storageKiB(backupDir)/1024
  v.Received=receivedDay(m.c.House)
  v.Mode=m.sessionLabel()
  if m.cluster!=nil{m.cluster.mu.Lock();v.Synced=time.Since(m.cluster.lastSync)<30*time.Second;m.cluster.mu.Unlock()}
  _,e:=exec.LookPath("wg");v.WG=e==nil
  _,e=exec.LookPath("tc");v.TC=e==nil
+ seen:=map[string]bool{}
+ for _,d:=range v.Devices{seen[d.MAC]=true}
+ for mac:=range p.PCs{if !seen[mac]{v.Devices=append(v.Devices,netDevice{MAC:mac,Down:-1,Up:-1})}}
  n.mu.Lock();defer n.mu.Unlock()
  for i,d:=range v.Devices{
   v.Devices[i].Known=p.Known[d.MAC]
@@ -153,8 +162,15 @@ func (m *manager) faultSnapshot(reason string)bool{
  n:=&m.center
  n.mu.Lock();point:=n.view.Now;n.mu.Unlock()
  mem,_:=readTrim("/proc/meminfo")
- msg:=fmt.Sprintf("%s · RAM %d MiB · CPU %d °C · WAN %d ms · Partner %d ms · %s",reason,kb(mem,"MemAvailable")/1024,cpuPeak(),point.Ping,point.Peer,memoryTop())
- if e:=atomic(base+"/network-fault",[]byte(time.Now().UTC().Format(time.RFC3339)+" "+msg));e!=nil{return false}
+ label:=func(ms int)string{if ms<0{return "offen"};return fmt.Sprintf("%d ms",ms)}
+ detail:="Internet unbestätigt"
+ if point.Ping>=0&&time.Since(time.Unix(point.At,0))<90*time.Second{detail="ICMP zuletzt erreichbar"}
+ if point.WAN==""{detail="keine bekannte Mobilfunkroute"}
+ if strings.Contains(reason,"DNS")||strings.Contains(reason,"AdGuard"){
+  if m.cmd(ad+"/dnsprobe",m.c.Gateway.String()+":53")==nil{detail+=" · Router-DNS antwortet"}else{detail+=" · auch Port 53 ohne Antwort"}
+ }
+ msg:=fmt.Sprintf("%s · %s · RAM %d MiB · CPU %d °C · WAN %s · Partner %s · %s",reason,detail,kb(mem,"MemAvailable")/1024,cpuPeak(),label(point.Ping),label(point.Peer),memoryTop())
+ if e:=atomic(base+"/network-fault",[]byte(time.Now().UTC().Format(time.RFC3339)+" "+msg));e!=nil{event(msg+" · Diagnose nicht gespeichert");return false}
  n.mu.Lock();n.view.Fault=msg;n.mu.Unlock()
  event(msg);return true
 }
@@ -196,7 +212,7 @@ func wanBytes(w string)volume{
  }
  return volume{get("rx"),get("tx")}
 }
-func stations(m *manager)map[string][2]string{
+func stations(m *manager,bytes map[string]volume)map[string][2]string{
  out:=map[string][2]string{}
  raw,e:=m.run("iw","dev");if e!=nil{return out}
  for _,line:=range strings.Split(raw,"\n"){
@@ -206,6 +222,10 @@ func stations(m *manager)map[string][2]string{
   for _,r:=range strings.Split(dump,"\n"){
    a:=strings.Fields(r);if len(a)<2{continue}
    if a[0]=="Station"{mac=normalizeMAC(a[1]);if mac!=""{out[mac]=[2]string{f[1],""}}}
+   if mac!=""&&len(a)>=3&&a[1]=="bytes:"{
+    val,e:=strconv.ParseInt(a[2],10,64)
+    if e==nil&&val>=0{v:=bytes[mac];if a[0]=="tx"{v.rx=val}else if a[0]=="rx"{v.tx=val};bytes[mac]=v}
+   }
    if mac!=""&&a[0]=="signal:"{out[mac]=[2]string{f[1],short(a[1],8)+" dBm"}}
   }
  }
@@ -214,7 +234,8 @@ func stations(m *manager)map[string][2]string{
 func (m *manager) deviceSample(p netPrefs){
  n:=&m.center
  lm,e:=m.leaseMap();if e!=nil{return}
- wifi:=stations(m)
+ counts:=map[string]volume{}
+ wifi:=stations(m,counts)
  neigh,_:=m.run("ip","-4","neigh","show","dev",iface)
  live:=map[string]bool{}
  for _,line:=range strings.Split(neigh,"\n"){
@@ -225,8 +246,9 @@ func (m *manager) deviceSample(p netPrefs){
   if lm[mac].IP==ip&&strings.Contains(line,"REACHABLE"){live[mac]=true}
  }
  for mac:=range wifi{if _,ok:=lm[mac];!ok{lm[mac]=lease{MAC:mac}}}
- counts:=map[string]volume{}
- if f,e:=os.Open("/proc/net/nf_conntrack");e==nil{counts=flowCounters(f,m.c);f.Close()}
+ if f,e:=os.Open("/proc/net/nf_conntrack");e==nil{
+  for ip,v:=range flowCounters(f,m.c){counts[ip]=v};f.Close()
+ }
  now:=time.Now();secs:=now.Sub(n.measured).Seconds()
  rows:=[]netDevice{}
  blocked,_:=m.run("ipset","list","g5net_hold")
@@ -238,8 +260,10 @@ func (m *manager) deviceSample(p netPrefs){
   d:=netDevice{MAC:mac,Name:l.Hostname,Active:live[mac],Down:-1,Up:-1,Blocked:strings.Contains(strings.ToLower(blocked),mac)}
   if l.IP.IsValid(){d.IP=l.IP.String()}
   if s,ok:=wifi[mac];ok{d.Link=s[0];d.Signal=s[1];d.Active=true}
-  if old,ok:=n.previous[d.IP];ok{
-   if cur,ok:=counts[d.IP];ok{d.Down=rate(old.rx,cur.rx,secs);d.Up=rate(old.tx,cur.tx,secs)}
+  key:=d.IP
+  if _,ok:=counts[mac];ok{key=mac}
+  if old,ok:=n.previous[key];ok{
+   if cur,ok:=counts[key];ok{d.Down=rate(old.rx,cur.rx,secs);d.Up=rate(old.tx,cur.tx,secs)}
   }
   if d.Down>0||d.Up>0{d.Active=true}
   rows=append(rows,d)
@@ -310,6 +334,19 @@ func periods(points []netPoint,now int64)[]netPeriod{
  }
  return result
 }
+// Treat latency as a hint only; the tower load cannot be measured here.
+func congestion(points []netPoint,p netPoint)string{
+ if p.Ping<0||p.Loss<0{return ""}
+ var baseline []int
+ for _,a:=range points{
+  if a.At<p.At&&a.At>=p.At-86400&&a.Cell==p.Cell&&a.Ping>0{baseline=append(baseline,a.Ping)}
+ }
+ if len(baseline)<6{return ""}
+ sort.Ints(baseline);mid:=baseline[len(baseline)/2]
+ if p.Ping<max(70,mid*2)&&p.Loss<30{return ""}
+ if p.Up>10000||p.Down>50000{return "Hohe Latenz oder Verluste bei hohem lokalem Durchsatz. Auslastung prüfen."}
+ return "Latenz oder Verlust auffällig. Funkqualität, Zelllast und Gegenstelle prüfen."
+}
 func (m *manager) networkLoop(){
  n:=&m.center
  m.recoverSession()
@@ -322,6 +359,19 @@ func (m *manager) networkLoop(){
  n.mu.Lock();n.view.Fault=fault;n.view.Now=netPoint{Ping:-1,Peer:-1,Jitter:-1,Loss:-1,Down:-1,Up:-1};n.mu.Unlock()
  for ;;time.Sleep(8*time.Second){
   p,e:=preferences();if e!=nil{continue}
+  n.mu.Lock();recent:=time.Since(n.lastView)<55*time.Second;n.mu.Unlock()
+  if p.Mirror&&m.cluster!=nil&&time.Since(copyAt)>time.Hour&&maintenanceWindow(time.Now()){
+   copyAt=time.Now();_ = m.startCopy()
+  }
+  if !p.Monitor&&!p.Security&&!recent{
+   if n.previous!=nil{
+    n.previous=nil;n.security=nil
+    n.mu.Lock();n.view.Devices=nil;n.view.Accounting=false
+    n.view.Now.Down=-1;n.view.Now.Up=-1;n.view.Now.Peer=-1;n.view.Now.Ping=-1;n.view.Now.Jitter=-1;n.view.Now.Loss=-1
+    n.mu.Unlock()
+   }
+   continue
+  }
   m.deviceSample(p)
   if time.Since(sampled)<time.Minute{continue}
   sampled=time.Now()
@@ -329,6 +379,7 @@ func (m *manager) networkLoop(){
   point.At=sampled.Unix()
   m.radio(&point)
   point.Ping,point.Jitter,point.Loss,point.Peer=-1,-1,-1,-1
+  if !p.Monitor{failed=0;previousCell=""}
   if p.Monitor{
    raw,e:=m.run("ping","-c","3","-W","1","1.1.1.1")
    if e==nil||strings.Contains(raw,"packets transmitted"){point.Ping,point.Jitter,point.Loss=pingStats(raw,3)}
@@ -345,12 +396,9 @@ func (m *manager) networkLoop(){
    }
   }
   n.mu.Lock()
-  n.view.Now=point;n.view.Periods=periods(history,point.At)
+  n.view.Now=point;n.view.Hint=congestion(history,point);n.view.Periods=periods(history,point.At)
   n.view.Trend=append([]netPoint{},history[max(0,len(history)-144):]...)
   n.mu.Unlock()
-  if p.Mirror&&m.cluster!=nil&&time.Since(copyAt)>time.Hour&&maintenanceWindow(time.Now()){
-   copyAt=time.Now();_ = m.startCopy()
-  }
  }
 }
 func (m *manager) securityScan(p netPrefs,rows []netDevice){

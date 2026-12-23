@@ -33,6 +33,7 @@ class OpsActivity:Activity(){
         ui=BlueUi(this,dark)
         client=Operations(this)
         intent.getStringExtra("history")?.takeIf{it=="1"||it=="2"}?.let{house=it;page=2}
+        intent.getStringExtra("rules")?.takeIf{it=="1"||it=="2"}?.let{house=it;page=1}
         val root=ui.root()
         ui.add(root,ui.button("Zurück zu Master"){finish()},0)
         ui.add(root,ui.brand("HOME MANAGER  /  BEIDE HÄUSER"),20)

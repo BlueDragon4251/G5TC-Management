@@ -58,3 +58,11 @@ func TestNetworkBoundaries(t *testing.T){
   b,_:=json.Marshal(x);if strings.Contains(string(b),"Net")||strings.Contains(string(b),"Exit"){t.Fatal("legacy schema")}
  }
 }
+func TestNetworkCongestion(t *testing.T){
+ points:=make([]netPoint,8)
+ for i:=range points{points[i]=netPoint{At:int64(i),Cell:"17",Ping:23}}
+ p:=netPoint{At:100,Cell:"17",Ping:150}
+ if congestion(points,p)==""{t.Fatal("latency spike")}
+ p.Cell="18"
+ if congestion(points,p)!=""{t.Fatal("mixed cells")}
+}
