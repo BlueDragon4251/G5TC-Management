@@ -72,7 +72,7 @@ class QrScannerActivity:ComponentActivity(){
         val root=ui.root()
         ui.add(root,ui.brand("BLUEIT / SICHERE KOPPLUNG"),0)
         ui.add(root,ui.label("QR-Code scannen",28f,bold=true),6)
-        ui.add(root,ui.label("Scanne den Code deines Routers. Die Verarbeitung bleibt auf diesem Gerät.",14f,ui.muted),6)
+        ui.add(root,ui.label(if(intent.getBooleanExtra("pc",false))"Scanne den QR-Code im G5TC Agent auf deinem Laptop." else "Scanne den Code deines Routers. Die Verarbeitung bleibt auf diesem Gerät.",14f,ui.muted),6)
         previewHost=ui.column()
         ui.add(root,previewHost,18)
         status=ui.label("Kamerazugriff erforderlich.",14f,ui.muted)
@@ -176,7 +176,13 @@ class QrScannerActivity:ComponentActivity(){
     }
     private fun complete(raw:String){
         if(isFinishing||isDestroyed||finished.get())return
-        try{PairingPayload.parse(raw)}
+        try{
+            if(intent.getBooleanExtra("pc",false)){
+                require(raw.matches(Regex("G5L1[|][a-f0-9]{64}[|][a-f0-9]{64}[|][0-9.-]{1,15}")))
+                val tail=raw.substringAfterLast('|')
+                require(tail=="-"||TailnetIPv4.valid(tail))
+            }else PairingPayload.parse(raw)
+        }
         catch(_:IllegalArgumentException){
             val now=android.os.SystemClock.elapsedRealtime()
             if(now-lastInvalid>1500){status.text="Das ist kein gültiger G5TC-Kopplungscode.";lastInvalid=now}

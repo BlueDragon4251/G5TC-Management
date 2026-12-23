@@ -23,6 +23,7 @@ internal object NetworkFormat {
         kbps<1000 -> "$kbps kbit/s"
         else -> "%.1f Mbit/s".format(kbps/1000.0)
     }
+    fun signal(raw:String)=raw.trim().removeSuffix(" dBm").toIntOrNull()?.takeIf{it in -120..-2}
     fun unit(n:Int,s:String)=if(n<0)"–" else "$n $s"
     fun key(text:String)=text.trim().lowercase().takeIf{it.matches(Regex("[a-f0-9]{64}"))}
     fun cap(text:String)=text.trim().toIntOrNull()?.takeIf{it in 2..2000}
@@ -65,27 +66,31 @@ class NetworkActivity:Activity(){
         body=ui.column()
         ui.add(root,body)
     }
-    override fun onResume(){super.onResume();foreground=true;refresh()}
+    override fun onResume(){super.onResume();foreground=true;if(!pairingDialog)refresh()}
     override fun onPause(){foreground=false;main.removeCallbacks(timer);super.onPause()}
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
-    private fun refresh(command:JSONObject?=null){
+    private fun refresh(command:JSONObject?=null,batch:Map<String,JSONObject>?=null){
         if(busy){
-            if(command!=null)Toast.makeText(this,"Abruf läuft. Aktion erneut auswählen.",Toast.LENGTH_LONG).show()
+            if(command!=null||batch!=null)Toast.makeText(this,"Abruf läuft. Aktion erneut auswählen.",Toast.LENGTH_LONG).show()
             return
         }
         main.removeCallbacks(timer)
         busy=true
         val h=selected
-        if(command!=null){status.text="Haus $h · Auftrag wird geprüft …";notice=""}
+        val changes=batch?:command?.let{mapOf(h to it)}.orEmpty()
+        if(changes.isNotEmpty()){status.text="Auftrag wird geprüft …";notice=""}
         worker.execute{
             val results=mutableMapOf<String,JSONObject>()
             val errors=mutableMapOf<String,String>()
-            val outcome=command?.let{
-                runCatching{client.request(h,"network-change",JSONObject().put("Net",it))}
-                    .fold({"Haus $h · Auftrag angenommen"},{e->e.message?:"Ausführung unklar. Status prüfen."})
-            }
+            val outcome=changes.entries.joinToString("\n"){(target,op)->
+                runCatching{client.request(target,"network-change",JSONObject().put("Net",op))}
+                    .fold({"Haus $target · Auftrag angenommen"},{e->"Haus $target · "+(e.message?:"Ausführung unklar. Status prüfen.")})
+            }.takeIf{it.isNotBlank()}
             for(site in houses.sortedBy{if(it==h)0 else 1}){
-                try{results[site]=client.request(site,"network").getJSONObject("Network")}
+                try{
+                    results[site]=runCatching{client.request(site,"network-roam").getJSONObject("Network").put("SupportsPC",true)}
+                        .getOrElse{client.request(site,"network").getJSONObject("Network")}
+                }
                 catch(e:Exception){errors[site]=e.message?:"Verbindung prüfen"}
             }
             main.post{
@@ -117,14 +122,20 @@ class NetworkActivity:Activity(){
     private fun tabs(labels:List<String>,n:Int,fn:(Int)->Unit){
         val t=ui.tabs(labels,n,fn)
         for(i in labels.indices)(t.getChildAt(i) as Button).apply{
-            minWidth=0;minimumWidth=0;textSize=13f;setPadding(0,ui.dp(8),0,ui.dp(8))
+            minWidth=0;minimumWidth=0;textSize=if(labels.size>=5)12f else 13f;setPadding(0,ui.dp(8),0,ui.dp(8))
         }
         ui.add(body,t)
     }
     private fun draw(){
         val y=scroll.scrollY
         body.removeAllViews()
-        tabs(listOf("Karte","Funk","Schutz","Kopien"),tab){tab=it;draw()}
+        tabs(listOf("Karte","Funk","Schutz","Kopien","PCs"),tab){tab=it;scroll.scrollTo(0,0);draw()}
+        if(tab==4){
+            laptops()
+            ui.add(body,ui.button("Neu laden"){notice="";refresh()})
+            scroll.post{scroll.scrollTo(0,y)}
+            return
+        }
         if(tab==0)map()
         if(tab==1)compare()
         tabs(listOf("Haus 1","Haus 2"),selected.toInt()-1){selected=houses[it];draw()}
@@ -189,90 +200,187 @@ class NetworkActivity:Activity(){
         val alias=getSharedPreferences("local_device_aliases",MODE_PRIVATE).getString("mac:$selected:$mac","").orEmpty()
         return alias.ifBlank{d.optString("Name").ifBlank{mac}}
     }
-    private fun deviceTree(c:LinearLayout,v:JSONObject,rows:List<JSONObject>){
-        if(rows.isEmpty()){
-            text(c,"Noch keine Geräte gemeldet. Die Ansicht aktualisiert sich automatisch.")
-            return
-        }
-        val strip=LinearLayout(this)
-        val horizontal=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;addView(strip)}
-        val offset=treeOffsets[selected]?:0
-        val h=selected
-        horizontal.setOnScrollChangeListener{_,x,_,_,_->treeOffsets[h]=x}
-        horizontal.post{horizontal.scrollTo(offset,0)}
-        rows.forEachIndexed{i,d->
-            val name=labelFor(d)
-            val color=when{
-                d.optBoolean("Blocked")->ui.danger
-                d.optBoolean("Active")->ui.success
-                else->ui.muted
-            }
-            val cell=ui.column()
-            val icon=object:View(this){
-                override fun onDraw(canvas:Canvas){
-                    val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeWidth=2.dp;style=Paint.Style.STROKE}
-                    val x=width*.5f
-                    p.color=ui.muted
-                    canvas.drawLine(if(i==0)x else 0f,9.dp,if(i==rows.lastIndex)x else width.toFloat(),9.dp,p)
-                    canvas.drawLine(x,9.dp,x,24.dp,p)
-                    p.color=color
-                    if(d.optBoolean("Paired")){
-                        canvas.drawRoundRect(x-16.dp,24.dp,x+16.dp,45.dp,3.dp,3.dp,p)
-                        canvas.drawLine(x,45.dp,x,50.dp,p)
-                        canvas.drawLine(x-8.dp,50.dp,x+8.dp,50.dp,p)
-                    }else{
-                        canvas.drawRoundRect(x-10.dp,24.dp,x+10.dp,51.dp,4.dp,4.dp,p)
-                        canvas.drawLine(x-3.dp,47.dp,x+3.dp,47.dp,p)
-                    }
-                    p.style=Paint.Style.FILL
-                    canvas.drawCircle(x+12.dp,25.dp,4.dp,p)
-                }
-            }
-            cell.addView(icon,LinearLayout.LayoutParams(-1,ui.dp(55)))
-            val title=ui.label(name,12f,color,true).apply{gravity=android.view.Gravity.CENTER;maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END}
-            ui.add(cell,title,0)
-            cell.contentDescription="Gerät $name verwalten"
-            cell.setOnClickListener{deviceDialog(v,d,name)}
-            strip.addView(cell,LinearLayout.LayoutParams(ui.dp(93),-2))
-        }
-        ui.add(c,horizontal)
-    }
-    private val treeOffsets=mutableMapOf<String,Int>()
+    private val collapsed=mutableMapOf<String,Boolean>()
     private fun devices(v:JSONObject){
         val rows=v.rows("Devices")
-        val c=card("Geräte · Haus $selected")
-        text(c,"${rows.count{it.optBoolean("Active")}} aktuell erkannt · ${rows.size} sichtbar")
-        deviceTree(c,v,rows)
-        text(c,if(v.optBoolean("Accounting"))"Schätzwerte aus WLAN- oder aktiven IPv4-Zählern. – bedeutet keine Messung." else "Keine verwertbaren Verbindungszähler. WLAN-Zuordnung nur bei bestätigter Station.")
-        val groups=rows.groupBy{it.optString("Link").ifBlank{"LAN oder Zuordnung offen"}}
-        for((group,devices) in groups){
-            ui.add(body,ui.brand("G5TC   /   $group"),20)
-            for(d in devices.sortedByDescending{it.optBoolean("Active")}){
-                val mac=d.optString("MAC")
+        val c=card("G5TC · Haus $selected",true)
+        val active=rows.count{it.optBoolean("Active")}
+        text(c,"$active aktuell erkannt · "+rows.size+" Geräte gespeichert")
+        text(c,"Gerät antippen, um es zu verwalten. Empfang kommt vom WLAN-Zugangspunkt. Datenraten stehen unter ↓ und ↑.")
+        if(!v.optBoolean("Accounting"))text(c,"Warte auf WLAN- oder IPv4-Zähler. Ohne auslesbare Zähler bleibt die Datenrate unbekannt.")
+        val groups=rows.groupBy{d->when{
+            d.optBoolean("Blocked")->"Gesperrt"
+            !d.optBoolean("Active")->"Zuletzt gesehen"
+            d.optString("Link").isNotBlank()->"WLAN · "+d.optString("Link")
+            else->"Verbindung unbekannt"
+        }}
+        val ordered=groups.keys.sortedBy{when(it){"Gesperrt"->0;"Verbindung unbekannt"->2;"Zuletzt gesehen"->3;else->1}}
+        for(group in ordered){
+            val list=groups.getValue(group).sortedBy{labelFor(it).lowercase()}
+            val key="$selected/$group"
+            val closed=collapsed[key]?: (group=="Zuletzt gesehen"&&active>0)
+            ui.add(body,ui.button((if(closed)"▸  " else "▾  ")+group+"   ·   "+list.size){
+                collapsed[key]=!closed;draw()
+            }.apply{gravity=android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL},12)
+            if(closed)continue
+            if(group=="Verbindung unbekannt")text(body,"Keine direkte WLAN-Zuordnung. Bei LAN oder externem Mesh kann der Router den Geräteempfang nicht messen.")
+            for((index,d) in list.withIndex()){
                 val name=labelFor(d)
+                val mac=d.optString("MAC")
+                val line=LinearLayout(this)
+                val color=when{d.optBoolean("Blocked")->ui.danger;d.optBoolean("Active")->ui.success;else->ui.muted}
+                val stem=object:View(this){
+                    override fun onDraw(canvas:Canvas){
+                        val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeWidth=1.dp;this.color=ui.muted;alpha=130}
+                        val y=height*.5f
+                        canvas.drawLine(8.dp,0f,8.dp,if(index==list.lastIndex)y else height.toFloat(),p)
+                        canvas.drawLine(8.dp,y,width.toFloat(),y,p)
+                        p.color=color;p.alpha=255
+                        canvas.drawCircle(8.dp,y,4.dp,p)
+                    }
+                }
+                line.addView(stem,LinearLayout.LayoutParams(ui.dp(22),-1))
                 val row=ui.card()
-                ui.add(body,row,7)
-                val active=d.optBoolean("Active")
-                val block=d.optBoolean("Blocked")
-                val state=if(block)"Gesperrt" else if(active)"Aktiv" else "Zuletzt gesehen"
+                line.addView(row,LinearLayout.LayoutParams(0,-2,1f).apply{topMargin=ui.dp(6)})
+                ui.add(body,line,0)
                 val trust=if(d.optBoolean("Known"))"bekannt" else "unbestätigt"
-                ui.add(row,ui.label("$state · $trust",12f,if(block)ui.danger else if(active)ui.success else ui.muted,true),0)
-                ui.add(row,ui.label(name,17f,ui.ink,true),3)
-                text(row,listOf(d.optString("IP"),d.optString("Signal")).filter{it.isNotBlank()}.joinToString(" · ").ifBlank{mac})
-                text(row,"↓ "+NetworkFormat.rate(d.optLong("Down",-1))+"   ↑ "+NetworkFormat.rate(d.optLong("Up",-1)),ui.accent)
+                ui.add(row,ui.label(name,16f,ui.ink,true),0)
+                ui.add(row,ui.label(d.optString("IP").ifBlank{mac}+"  ·  "+trust,12f,color),3)
+                val signal=NetworkFormat.signal(d.optString("Signal"))
+                if(signal!=null){
+                    val bars=when{signal>=-55->4;signal>=-67->3;signal>=-75->2;else->1}
+                    val label=listOf("","schwach","mäßig","gut","sehr gut")[bars]
+                    val meter=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+                    val glyph=object:View(this){
+                        override fun onDraw(canvas:Canvas){
+                            val p=Paint(Paint.ANTI_ALIAS_FLAG)
+                            for(i in 0..3){
+                                p.color=if(i<bars){if(bars<2)ui.warning else ui.success}else ui.muted
+                                p.alpha=if(i<bars)255 else 65
+                                canvas.drawRoundRect((i*6).dp,(12-i*4).dp,(4+i*6).dp,16.dp,1.dp,1.dp,p)
+                            }
+                        }
+                    }
+                    meter.addView(glyph,LinearLayout.LayoutParams(ui.dp(30),ui.dp(16)))
+                    meter.addView(ui.label("$signal dBm · $label",13f,ui.ink))
+                    ui.add(row,meter,6)
+                }else if(d.optString("Link").isNotBlank())text(row,"WLAN · kein Empfangswert vom Router")
+                val rates=listOf("↓" to "Down","↑" to "Up").mapNotNull{(arrow,key)->
+                    d.optLong(key,-1).takeIf{it>=0}?.let{arrow+" "+NetworkFormat.rate(it)}
+                }
+                if(rates.isNotEmpty())text(row,rates.joinToString("   "),ui.accent)
+                else if(d.optBoolean("Active"))text(row,"Keine Datenrate gemessen")
                 d.optJSONObject("Computer")?.let{pc->
                     text(row,pc.optString("Name")+" · "+pc.optString("OS")+if(pc.optBoolean("Online"))" · online" else " · offline")
-                    text(row,"RAM frei ${pc.optLong("RAMMiB")} MiB · C frei ${pc.optLong("FreeMiB")} MiB")
+                    text(row,"RAM frei "+pc.optLong("RAMMiB")+" MiB · C frei "+pc.optLong("FreeMiB")+" MiB")
                     if(pc.optString("Result").isNotBlank())text(row,pc.optString("Result"),ui.warning)
                 }
-                ui.add(row,ui.button("Verwalten"){deviceDialog(v,d,name)})
+                row.isFocusable=true
+                row.setOnClickListener{deviceDialog(v,d,name)}
+                ui.add(row,ui.label("Verwalten   ›",13f,ui.accent,true),6)
             }
         }
+        val exit=card("Internetzugang für den Partner")
+        val partner=if(selected=="1")"2" else "1"
+        text(exit,"Nach Freigabe kannst du in Haus $partner bei einem Gerät „Internet über Haus $selected“ wählen. Für 15 Minuten laufen dessen öffentliche IPv4-Verbindungen über diesen Anschluss. IPv6 und lokales DNS bleiben im Ursprungshaus.")
+        toggle(exit,"Partner darf über dieses Haus surfen","exit",v,"Exit","Haus $partner darf eine Sitzung über Haus $selected anfragen. Beide Router benötigen WireGuard. Die Freigabe allein startet keine Sitzung.")
+        text(exit,"Werkzeuge gefunden · wg "+yes(v,"WG")+" · tc "+yes(v,"TC")+" · Kernelprüfung beim Start")
         ui.add(body,ui.button("Wake-on-LAN öffnen"){
             startActivity(Intent(this,MasterActivity::class.java).putExtra("showWol",true))
         })
-        toggle(c,"Partner darf über dieses Haus surfen","exit",v,"Exit","Nur für eine bestätigte IPv4-Sitzung des gekoppelten Routers. Dafür müssen beide Router WireGuard unterstützen.")
-        text(c,"Werkzeuge gefunden · wg "+yes(v,"WG")+" · tc "+yes(v,"TC")+" · Kernelprüfung beim Start")
+    }
+    private var pairingDialog=false
+    private fun routerProfile(){
+        val vault=Vault(this)
+        val sites=houses.map{h->Sites.all.first{it.id==h}}
+        val pins=sites.map{NetworkFormat.key(vault.fingerprint(it).orEmpty()).orEmpty()}
+        if(pins.any{it.isBlank()}||pins[0]==pins[1]){
+            Toast.makeText(this,"Bitte zuerst beide Router in Master koppeln.",Toast.LENGTH_LONG).show()
+            return
+        }
+        val fields=sites.flatMapIndexed{i,s->listOf(pins[i],vault.remoteAddress(s)?.takeIf{TailnetIPv4.valid(it)}?:"-")}
+        val profile="G5P1|"+fields.joinToString("|")
+        AlertDialog.Builder(this).setTitle("Routerprofil für Windows")
+            .setMessage("Nur an den eigenen PC übertragen. Vergleiche die ersten 12 Zeichen am Laptop.\n\nHaus 1   "+pins[0].take(12)+"\nHaus 2   "+pins[1].take(12)+"\n\nEnthält Zertifikat-Fingerabdrücke und hinterlegte Tailscale-Adressen. Die Admin-Schlüssel bleiben hier.")
+            .setPositiveButton("Kopieren"){_,_->
+                getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Routerprofil",profile))
+            }.setNeutralButton("Teilen"){_,_->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,profile),"An eigenen Laptop senden"))
+            }.setNegativeButton("Schließen",null).show()
+    }
+    private fun laptopOp(kind:String,id:String)=JSONObject().put("Kind","laptop-"+kind).put("Laptop",id).put("Confirm",true)
+    override fun onActivityResult(requestCode:Int,resultCode:Int,result:Intent?){
+        super.onActivityResult(requestCode,resultCode,result)
+        if(requestCode!=782)return
+        tab=4
+        if(resultCode!=RESULT_OK)return
+        val pair=LaptopPairing.parse(result?.getStringExtra(QrScannerActivity.RESULT_PAYLOAD).orEmpty())
+        if(pair==null){Toast.makeText(this,"Ungültiger Laptop-Code",Toast.LENGTH_LONG).show();return}
+        val targets=houses.filter{data[it]?.optBoolean("SupportsPC")==true}
+        if(targets.isEmpty()){Toast.makeText(this,"Routerstatus neu laden und erneut scannen.",Toast.LENGTH_LONG).show();return}
+        val detail=if(pair.tail.isBlank())"Nur im Heimnetz. Eine frühere Tailscale-Freigabe wird für die gewählten Häuser entfernt."
+            else "Auch unterwegs über Tailscale von "+pair.tail+" zulassen. Der PC erhält keine Admin-Rechte."
+        val ops=targets.associateWith{h->laptopOp("pair",pair.id).put("Hash",if(h=="1")pair.first else pair.second).put("IP",pair.tail)}
+        laptopConfirm("Laptop koppeln","Stimmt die ID "+pair.id.take(12)+" mit dem Laptop überein?\n\n"+detail+
+            if(targets.size<2)"\n\nNur ein Haus erreichbar oder aktuell. Für das zweite später erneut scannen." else "",ops)
+    }
+    private fun laptopConfirm(title:String,detail:String,ops:Map<String,JSONObject>){
+        pairingDialog=true
+        main.removeCallbacks(timer)
+        AlertDialog.Builder(this).setTitle(title).setMessage(ops.keys.joinToString(" + "){"Haus $it"}+"\n\n"+detail)
+            .setPositiveButton("Bestätigen"){_,_->refresh(batch=ops)}
+            .setNegativeButton("Abbrechen",null)
+            .setOnDismissListener{pairingDialog=false;if(foreground&&!busy)main.postDelayed(timer,12000L)}.show()
+    }
+    private fun laptops(){
+        val supported=houses.filter{data[it]?.optBoolean("SupportsPC")==true}
+        val joined=houses.flatMap{h->data[h]?.rows("Laptops").orEmpty().map{h to it}}.groupBy{it.second.optString("ID")}
+        if(supported.size<2)text(body,"Für beide Standorte muss Home Manager ab 0.9.1 auf beiden Seiten erreichbar sein. Fehlend "+(houses-supported.toSet()).joinToString{"Haus $it"},ui.warning)
+        for((id,entries) in joined){
+            val (h,v)=entries.minByOrNull{it.second.optLong("Age",-1).takeIf{ms->ms>=0}?:Long.MAX_VALUE}?:continue
+            val online=v.optBoolean("Online")
+            val title=v.optString("Name").ifBlank{"Laptop "+id.take(12)}
+            val c=card(title,online)
+            val link=v.optString("Link")
+            val place=if(link=="Tailscale")"Unterwegs über Haus $h" else "Haus $h · $link"
+            val age=v.optLong("Age",-1)
+            text(c,when{
+                online->"$place · online"
+                age<0->"Gekoppelt · warte auf Agent"
+                else->"Letzte Meldung vor "+age/1000+" s · $place"
+            },if(online)ui.success else ui.muted)
+            val prev=v.optString("Previous")
+            if(prev in houses)text(c,"Vorher Haus $prev")
+            text(c,"ID "+id.take(12)+" · "+entries.joinToString(" + "){"Haus "+it.first}+" gekoppelt")
+            if(entries.size<2)text(c,"Nur eine Kopplung sichtbar. Für beide Häuser Verbindung prüfen und bei Bedarf neu scannen.",ui.warning)
+            if(entries.any{it.second.optString("Tail").isNotBlank()})text(c,"Tailscale erlaubt für "+entries.map{it.second.optString("Tail")}.filter{it.isNotBlank()}.distinct().joinToString())
+            if(age>=0){
+                val metrics=mutableListOf(v.optString("OS").replace('-',' '))
+                if(v.optInt("CPU",-1)>=0)metrics.add("CPU "+v.optInt("CPU")+" %")
+                if(v.optInt("Battery",-1)>=0)metrics.add("Akku "+v.optInt("Battery")+" %"+if(v.optBoolean("Charging"))" am Netz" else "")
+                text(c,metrics.joinToString(" · "),ui.ink)
+                fun gib(k:String)="%.1f".format(v.optLong(k)/1024.0)
+                text(c,"RAM frei "+gib("RAMMiB")+" / "+gib("TotalMiB")+" GiB\nSystemlaufwerk frei "+gib("FreeMiB")+" GiB")
+            }
+            val result=v.optString("Result")
+            if(result.isNotBlank())text(c,result,ui.accent)
+            fun command(label:String,kind:String,desc:String){
+                ui.add(c,ui.button(label){laptopConfirm(label,"$title\n$desc",mapOf(h to laptopOp(kind,id)))})
+            }
+            if(online){
+                if(v.optBoolean("Lock"))command("Windows sperren","lock","Sperrt die aktive Sitzung.")
+                if(v.optBoolean("Power"))command("Herunterfahren anfragen","shutdown","Am Laptop innerhalb von 15 Sekunden bestätigen.")
+                if(result=="Auftrag ausstehend")command("Auftrag abbrechen","cancel","Nur vor dem Abruf durch Windows möglich.")
+            }
+            ui.add(c,ui.button("Laptop entkoppeln"){laptopConfirm("Laptop entkoppeln","$title · Nur die angezeigten Kopplungen werden entfernt. Aufträge, die der Laptop schon erhalten hat, bleiben davon unberührt.",entries.associate{it.first to laptopOp("remove",id)})})
+        }
+        val setup=card("Windows verbinden")
+        text(setup,"1   Routerprofil auf den Laptop übertragen und im Agenten speichern.\n2   QR-Code am Laptop scannen und die Geräte-ID vergleichen.")
+        ui.add(setup,ui.button("Routerprofil"){routerProfile()})
+        ui.add(setup,ui.button("Laptop scannen",true){
+            startActivityForResult(Intent(this,QrScannerActivity::class.java).putExtra("pc",true),782)
+        }.apply{isEnabled=supported.isNotEmpty()})
+        text(setup,"Die Kopplung bleibt beim Wechsel von WLAN zu LAN erhalten. Für neue Tailscale-Einstellungen erneut scannen.")
     }
     private fun yes(v:JSONObject,k:String)=if(v.optBoolean(k))"ja" else "nein"
     private fun deviceDialog(v:JSONObject,d:JSONObject,name:String){
@@ -294,7 +402,7 @@ class NetworkActivity:Activity(){
             action("Windows herunterfahren","pc-shutdown","Nur bei lokaler Freigabe am PC. Ungespeicherte Arbeit vorher sichern.")
             action("Warteschlange leeren","pc-cancel","Bereits abgerufene Befehle können nicht zurückgenommen werden.")
             action("PC entkoppeln","pc-remove","Zugriff des PC-Agenten beenden.")
-        }else choices.add("Windows koppeln" to {pair(d)})
+        }else choices.add("Windows koppeln (alter LAN-Agent)" to {pair(d)})
         AlertDialog.Builder(this).setTitle("$name · Haus $selected").setItems(choices.map{it.first}.toTypedArray()){_,i->choices[i].second()}.setNegativeButton("Schließen",null).show()
     }
     private fun pair(d:JSONObject){

@@ -218,25 +218,6 @@ func wanBytes(w string)volume{
  }
  return volume{get("rx"),get("tx")}
 }
-func stations(m *manager,bytes map[string]volume)map[string][2]string{
- out:=map[string][2]string{}
- raw,e:=m.run("iw","dev");if e!=nil{return out}
- for _,line:=range strings.Split(raw,"\n"){
-  f:=strings.Fields(line);if len(f)!=2||f[0]!="Interface"||cleanHostname(f[1])==""{continue}
-  dump,_:=m.run("iw","dev",f[1],"station","dump")
-  mac:=""
-  for _,r:=range strings.Split(dump,"\n"){
-   a:=strings.Fields(r);if len(a)<2{continue}
-   if a[0]=="Station"{mac=normalizeMAC(a[1]);if mac!=""{out[mac]=[2]string{f[1],""}}}
-   if mac!=""&&len(a)>=3&&a[1]=="bytes:"{
-    val,e:=strconv.ParseInt(a[2],10,64)
-    if e==nil&&val>=0{v:=bytes[mac];if a[0]=="tx"{v.rx=val}else if a[0]=="rx"{v.tx=val};bytes[mac]=v}
-   }
-   if mac!=""&&a[0]=="signal:"{out[mac]=[2]string{f[1],short(a[1],8)+" dBm"}}
-  }
- }
- return out
-}
 func (m *manager) deviceSample(p netPrefs){
  n:=&m.center
  lm,e:=m.leaseMap();if e!=nil{return}
@@ -267,7 +248,7 @@ func (m *manager) deviceSample(p netPrefs){
   if l.IP.IsValid(){d.IP=l.IP.String()}
   if s,ok:=wifi[mac];ok{d.Link=s[0];d.Signal=s[1];d.Active=true}
   key:=d.IP
-  if _,ok:=counts[mac];ok{key=mac}
+  if _,ok:=counts[mac];ok{key=mac;if counts[mac]==(volume{})&&counts[d.IP]!=(volume{}){key=d.IP}}
   if old,ok:=n.previous[key];ok{
    if cur,ok:=counts[key];ok{d.Down=rate(old.rx,cur.rx,secs);d.Up=rate(old.tx,cur.tx,secs)}
   }
