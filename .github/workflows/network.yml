@@ -16,6 +16,14 @@ jobs:
       - name: Compile the pinned LAN transport and test the command allowlist
         shell: pwsh
         run: ./windows/G5TC-Agent.ps1 -SelfTest
+      - name: Build, install, test and uninstall Windows Agent
+        shell: pwsh
+        run: ./windows/Build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G5TC-Agent-Windows
+          path: windows/out/
+          if-no-files-found: error
   policies:
     runs-on: ubuntu-latest
     steps:

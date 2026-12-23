@@ -62,6 +62,7 @@ func(m *manager)remoteFirewall(p remoteConfig)error{
 // serialize on the same lock, so the hook can be restored before replying.
 func(m *manager)remoteFirewallLocked(p remoteConfig)error{
  if !p.valid(){return errors.New("invalid allowlist")}
+ p=pcFirewallSources(p)
  if e:=checkRemoteHook(m.run);e!=nil{return e}
  out,e:=m.run("iptables","-w","2","-S",remoteChain)
  if e!=nil{if e=m.cmd("iptables","-w","2","-N",remoteChain);e!=nil{return e};out=""}
@@ -120,7 +121,7 @@ func remoteCommand(args []string)error{
   p,e:=readRemoteConfig();if os.IsNotExist(e){fmt.Println("configured=false");return nil};if e!=nil{return e}
   fmt.Printf("configured=true\nendpoint=%s:%s\nallowed=%s\n",p.LocalIP,remotePort,strings.Join(p.Allowed,","))
   out,e:=runCommand("iptables","-w","2","-S",remoteChain)
-  if e==nil&&reflect.DeepEqual(rulesOf(out,remoteChain),remoteRules(p))&&checkRemoteHook(runCommand)==nil{fmt.Println("allowlist_rules=verified")}else{fmt.Println("allowlist_rules=not_ready")}
+  if e==nil&&reflect.DeepEqual(rulesOf(out,remoteChain),remoteRules(pcFirewallSources(p)))&&checkRemoteHook(runCommand)==nil{fmt.Println("allowlist_rules=verified")}else{fmt.Println("allowlist_rules=not_ready")}
   return nil
  case "remote-admin-disable":
   if len(args)!=1{return errors.New("usage: remote-admin-disable")}
@@ -143,6 +144,9 @@ func(m *manager)remoteStatus()string{
 func(m *manager)handleRemote(p remoteConfig,w http.ResponseWriter,r *http.Request){
  w.Header().Set("X-Content-Type-Options","nosniff")
  host,_,e:=net.SplitHostPort(r.RemoteAddr)
+ if e==nil&&tsAddr(host)&&r.URL.Path=="/v1/pc/roam"&&r.Method=="POST"&&r.Header.Get("Origin")==""&&r.Header.Get("X-Home-Protect")=="1"{
+  m.pollLaptop(w,r,"",host);return
+ }
  if e!=nil||!p.allows(host)||r.Header.Get("Origin")!=""||r.Header.Get("X-Home-Protect")!="1"{problem(w,403,"authorized Tailscale client required");return}
  if !((r.URL.Path=="/v1/admin/fleet"&&r.Method=="GET")||((r.URL.Path=="/v1/admin/ops"||r.URL.Path=="/v1/admin/manage"||r.URL.Path=="/v1/admin/dns/read"||r.URL.Path=="/v1/admin/dns/write")&&r.Method=="POST")){problem(w,404,"remote Master endpoint not found");return}
  m.adminHandler(w,r,bearer(r))

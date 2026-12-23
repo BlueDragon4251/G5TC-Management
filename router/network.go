@@ -22,10 +22,12 @@ const trendFile=base+"/network-trends.json"
 type netPrefs struct {
  Monitor,Security,AutoBlock,Mirror,Exit bool
  Known map[string]bool
+ Laptops map[string]laptopPair `json:",omitempty"`
  PCs map[string]string
 }
 type netCommand struct{
  Confirm,Enable bool
+ Laptop string `json:",omitempty"`
  Kind,MAC,IP,Hash string
  Up,Down int
 }
@@ -47,6 +49,7 @@ type netPeriod struct{
 }
 type netView struct{
  Monitor,Security,AutoBlock,Mirror,Exit,WG,TC,Accounting,Synced bool
+ Laptops []laptopView `json:",omitempty"`
  Devices []netDevice
  Now netPoint
  Trend []netPoint
@@ -59,6 +62,7 @@ type networkCenter struct {
  view netView
  previous map[string]volume
  measured,lastView time.Time
+ laptopLive map[string]*laptopState
  computers map[string]*pcState
  security edge
  lastDNS time.Time
@@ -72,11 +76,12 @@ func preferences()(netPrefs,error){
  b,e:=os.ReadFile(netPrefsFile)
  if !os.IsNotExist(e)&&(e!=nil||len(b)>131072||json.Unmarshal(b,&p)!=nil){return p,errors.New("Netzwerkeinstellungen nicht lesbar")}
  if p.Known==nil{p.Known=map[string]bool{}}
+ if p.Laptops==nil{p.Laptops=map[string]laptopPair{}}
  if p.PCs==nil{p.PCs=map[string]string{}}
  return p,nil
 }
 func savePreferences(p netPrefs)error{
- if len(p.Known)>1024||len(p.PCs)>32{return errors.New("Gerätelimit erreicht")}
+ if len(p.Laptops)>16||len(p.Known)>1024||len(p.PCs)>32{return errors.New("Gerätelimit erreicht")}
  b,_:=json.Marshal(p);return atomic(netPrefsFile,b)
 }
 func (m *manager) netChange(q netCommand)error{
@@ -85,6 +90,7 @@ func (m *manager) netChange(q netCommand)error{
  if site,e:=readTrim(ad+"/site");e!=nil||site!=m.c.House||!q.Confirm{return errors.New("Standort oder Bestätigung fehlt")}
  p,e:=preferences();if e!=nil{return e}
  switch q.Kind{
+ case "laptop-pair","laptop-lock","laptop-shutdown","laptop-remove","laptop-cancel":return m.laptopCommand(q,p)
  case "monitor":p.Monitor=q.Enable
  case "security":
   p.Security=q.Enable
